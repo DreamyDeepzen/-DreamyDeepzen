@@ -46,7 +46,7 @@ Requires Python 3.8+. No third-party packages — `csv`, `json`, `sqlite3`,
 SKILL.md                       when/how to use the skill (agent entry point)
 config/rules.json              all policy: sentinels, units, key roles, thresholds, contract aliases
 scripts/clean.py               the engine
-scripts/stress_test.py         adversarial smoke test: 8 broken inputs, must not crash
+scripts/stress_test.py         adversarial smoke test: 11 broken inputs, must not crash
 scripts/trace_from_dsh.mjs     convert a DeepSeek Harness session log into a Playground ARM trace
 references/output-contract.md  result.json shape + contract mapping
 references/rules-reference.md  rule ids, sentinel vocabulary, unit table

@@ -36,7 +36,7 @@ python3 "$SKILL_DIR/scripts/clean.py" --input-dir /input --output-dir /app/outpu
 # 3. prove it still runs on a synthetic case (10 s, no network)
 python3 "$SKILL_DIR/scripts/clean.py" --self-test
 
-# 4. optional: adversarial smoke test (8 nasty inputs, must never crash)
+# 4. optional: adversarial smoke test (11 nasty inputs, must never crash)
 python3 "$SKILL_DIR/scripts/stress_test.py"
 ```
 
@@ -162,7 +162,7 @@ Exit codes: `0` complete/partial, `2` blocked (no readable input).
 SKILL.md                     this file
 config/rules.json            all cleaning policy: sentinels, units, roles, thresholds
 scripts/clean.py             the engine (stdlib only, deterministic)
-scripts/stress_test.py       adversarial smoke test: 8 broken inputs, must not crash
+scripts/stress_test.py       adversarial smoke test: 11 broken inputs, must not crash
 scripts/trace_from_dsh.mjs   (submission-time only) DSH session log -> Playground ARM trace
 references/output-contract.md   result.json shape and contract mapping
 references/rules-reference.md   rule ids, sentinel vocabulary, unit table
