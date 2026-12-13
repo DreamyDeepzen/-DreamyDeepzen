@@ -168,6 +168,7 @@ references/output-contract.md   result.json shape and contract mapping
 references/rules-reference.md   rule ids, sentinel vocabulary, unit table
 references/verification.md      how to audit a run in 5 minutes
 references/submitting-from-dsh.md  trace conversion, with the measured validate output
+references/replay-playbook.md     the whole 7-step loop, for the next challenge
 examples/tiny_case/          synthetic 10-row case with injected faults (not a real case)
 examples/demo-run.sh         regenerate the demo output end to end
 ```
