@@ -1,0 +1,173 @@
+---
+name: research-data-cleaning
+description: Clean and process research data tables into an auditable deliverable when a task ships a data dictionary, per-metric units/QC rules and a cleaning workorder. Handles encoding/mojibake repair, sentinel (-999 / NA / ND / <LOD) versus true-zero separation without imputation, reversible unit conversion, primary-key duplicate resolution, physical-limit and robust-z outlier flagging, and a zero-drift field-level quality report whose numbers are recomputed from the tables that were actually written. Use for 科研数据清洗与处理, 缺失值/异常值/重复记录/格式与单位转换/数据质量报告, or any "clean this table and prove it" request. Runs one deterministic command; the model reviews and fills gaps, it does not hand-edit values.
+---
+
+# Research data cleaning and processing
+
+Turn a dirty research table plus its dictionary and cleaning workorder into
+(a) a cleaned table, (b) a cell-level audit trail, (c) a field-level quality
+report whose numbers provably match (a), and (d) `result.json` shaped by the
+case's own output contract.
+
+## When to use this
+
+Use it when **any** of these are true:
+
+- `/input/case.json` or `/input/task.md` mention a data dictionary, field
+  semantics, units, QC rules, or a cleaning workorder;
+- the task asks for 缺失值 / 异常值 / 重复记录 / 单位与格式转换 / 数据质量报告;
+- a grading rubric expects a cleaned table *plus* evidence that can be audited
+  row by row.
+
+Do **not** use it for statistical modelling, hypothesis tests, chart styling,
+database administration, or paper writing. It cleans; it does not analyse.
+
+## TL;DR
+
+```bash
+# 1. where this skill lives (the evaluator installs it at /skills/weekly-skill;
+#    if you are reading it from a checkout, use that directory instead)
+SKILL_DIR=/skills/weekly-skill
+
+# 2. run the whole pipeline
+python3 "$SKILL_DIR/scripts/clean.py" --input-dir /input --output-dir /app/output
+
+# 3. prove it still runs on a synthetic case (10 s, no network)
+python3 "$SKILL_DIR/scripts/clean.py" --self-test
+
+# 4. optional: adversarial smoke test (8 nasty inputs, must never crash)
+python3 "$SKILL_DIR/scripts/stress_test.py"
+```
+
+The command prints one JSON line: `status`, `rows`, `issues`,
+`selfcheck_passed`, `contract_fields`. It writes everything to
+`--output-dir` (default `/app/output`).
+
+## Hard rules (do not deviate)
+
+1. **Never impute.** Missing, not-detected, below-LOD and sentinel cells stay
+   empty in the cleaned table. No mean/median/model fill. If the task asks for
+   imputation, refuse and say why, or mark it as an explicit, separate,
+   recorded decision — never silently.
+2. **Never drop a row without a record.** Only duplicate groups on a resolved
+   primary key are collapsed, and each dropped row names the kept row and the
+   criterion in `duplicates.json` / `issues.csv`.
+3. **Never convert a unit you cannot resolve.** Unknown or ambiguous units are
+   left untouched and reported (`R-UNIT-99`). A wrong factor is worse than an
+   unconverted value.
+4. **Never type a number into the report.** All counts and ranges come from
+   `field_report.csv`; `selfcheck.json` re-reads the written table and
+   recomputes them. If self-check fails, say so instead of shipping.
+5. **Never overwrite the input.** Sources are snapshotted to
+   `_input_snapshot/` and hashed in `run_log.json`; the originals are read-only.
+6. **Never invent provenance.** Versions, hashes and timings in `run_log.json`
+   are measured at run time.
+
+## What it reads
+
+`--input-dir` is scanned, not assumed:
+
+| found | used for |
+|---|---|
+| `case.json` (or `*case*.json`) | dictionary, rules, workorder, `output_contract` |
+| `task.md` / `README.md` / any `*.md` | the written workorder and required deliverables |
+| `*.csv .tsv .txt .psv` | tables — encoding and delimiter sniffed per file |
+| `*.xlsx .xlsm` | every sheet (stdlib zip+xml reader, no pandas needed) |
+| `*.db .sqlite .sqlite3` | every non-system table (read-only connection) |
+| `*.json` with record arrays | inline tables |
+
+Dictionary entries may be a list or a `{field: {...}}` map; keys are matched
+by alias (`field`/`column`/`字段`), including unit, type, min, max, target unit,
+sentinels and `key: true`. Column names may embed units — `As (µg/mL)`,
+`T [K]`, `conc_mg_L` are all resolved.
+
+## What it writes
+
+| file | why it exists |
+|---|---|
+| `cleaned_<table>.csv` | the deliverable; same columns, same order, missing left empty |
+| `issues.csv` | one row per changed or flagged cell: raw value, rule id, action, note |
+| `field_report.csv` | per field: n, numeric, missing, not-detected, <LOD, invalid, converted, flagged, min/median/max |
+| `quality_report.md` | human-readable report; every number recomputed |
+| `quality_report.json` | the same numbers as data |
+| `rules_applied.json` | which rules fired, on which column, how many cells |
+| `duplicates.json`, `outliers.json`, `unit_conversions.json`, `missing_summary.json` | the evidence slices a reviewer asks for first |
+| `near_duplicates.json` | typo-level duplicate suspects — flagged, never merged |
+| `selfcheck.json` | post-write verification: row counts, per-field missing, ranges, no placeholders |
+| `run_log.json` | inputs + sha256, engine version, rules sha256, timings, stage errors |
+| `result.json` | **the graded artifact**: every `output_contract` field of the case, plus `case_id` |
+| `_input_snapshot/` | byte copies of the inputs used |
+
+`result.json` is contract-driven: field names are looked up through an alias
+table (`cleaned_table`/`cleaned_data`/… all resolve), the raw contract is kept
+under `_contract` with `filled` / `unresolved` lists, and the canonical payload
+is always present so nothing is lost when the contract uses unusual names.
+
+## Workflow the model should follow
+
+1. **Read** `/input/task.md` and `case.json` yourself first. Note required
+   output names, any statement about what must *not* be done, and the
+   `output_contract` fields.
+2. **Run** the pipeline. If it exits non-zero, read `run_log.json →
+   stage_errors` before anything else.
+3. **Review** `quality_report.md` section 3 (field findings) and section 6
+   (self-check). Ask three questions: is any field silently missing that the
+   dictionary says exists? is any unit still unresolved? does any field have a
+   suspicious 0% or 100% missing rate (usually a parse problem)?
+4. **Fill gaps the tool cannot know** — e.g. a unit the dictionary omits but
+   `task.md` states. If you change a rule, change `config/rules.json`, re-run,
+   and let the counts refresh. Never patch the CSV by hand.
+5. **Report honestly**: quote `selfcheck.json`, list unresolved units and
+   missing-heavy fields under "uncertainty", and state `partial` when a stage
+   failed.
+
+## Failure handling
+
+| symptom | do this |
+|---|---|
+| no table found | check `discover` results in `run_log.json → inputs`; if data is inside `case.json` as record arrays it is picked up automatically; otherwise report `blocked` with the file list |
+| the header row looks like data | the engine scans the first 15 rows for the first row that is mostly non-numeric and followed by a similar-width row; preamble/comment lines are skipped and counted under `R-HDR-01` |
+| mojibake in the cleaned table | the file was written as UTF-8; the terminal is lying. Verify with a UTF-8 reader before "fixing" anything |
+| a column parsed as text that should be numeric | it has no unit/min/max and nothing in it parses as a number; add `type`/`unit` to the dictionary or a rules entry, re-run |
+| a measured column is mostly `ND`, does it stay numeric? | yes — one real number is enough; only a column with **zero** numeric cells becomes text |
+| integer sample ids got flagged as outliers | it was not recognised as a key; set `key: true` on it (key columns are never treated as measurements) |
+| everything flagged as an outlier | a near-constant column; the engine already requires a minimum relative effect (`anomaly.min_relative_effect`). If it still fires, the limits in the dictionary are in a different unit |
+| duplicate groups look wrong | the primary key fell back to the first column; set `key: true` on the real key in the dictionary |
+| `result.json` has `null` contract fields | those names are unknown to the alias table; read `_contract.unresolved` and add the value under its canonical name, or extend `contract_aliases` in `config/rules.json` |
+
+Exit codes: `0` complete/partial, `2` blocked (no readable input).
+
+## Limits (state these, do not paper over)
+
+- Excel cells that are dates arrive as serial numbers; the engine does not
+  convert them (it has no reliable date format signal).
+- Affine units (temperature) convert through the configured expressions; the
+  round-trip error is recorded but not asserted below 1e-12.
+- The distribution check is MAD-based and deliberately conservative on small or
+  near-constant samples; absence of a flag is not proof of normality.
+- Encoding detection prefers UTF-8 → GB18030 → Big5 → cp1252; a file that
+  decodes "successfully" under two of those can still be wrong. The chosen
+  encoding is recorded so a reviewer can challenge it, and a last-resort decode
+  raises `R-ENC-01`.
+- The near-duplicate scan is pairwise and capped (`dedup.near_duplicate.max_pairs`);
+  a capped scan says so (`R-DUP-03`) instead of pretending the table was clean.
+- Near duplicates are only ever **reported**. Merging a typo-level pair could
+  destroy two genuinely different samples, so that decision stays with a human.
+- It never downloads anything and never phones home.
+
+## Files
+
+```
+SKILL.md                     this file
+config/rules.json            all cleaning policy: sentinels, units, roles, thresholds
+scripts/clean.py             the engine (stdlib only, deterministic)
+scripts/stress_test.py       adversarial smoke test: 8 broken inputs, must not crash
+scripts/trace_from_dsh.mjs   (submission-time only) DSH session log -> Playground ARM trace
+references/output-contract.md   result.json shape and contract mapping
+references/rules-reference.md   rule ids, sentinel vocabulary, unit table
+references/verification.md      how to audit a run in 5 minutes
+references/submitting-from-dsh.md  trace conversion, with the measured validate output
+examples/tiny_case/          synthetic 10-row case with injected faults (not a real case)
+examples/demo-run.sh         regenerate the demo output end to end
+```
