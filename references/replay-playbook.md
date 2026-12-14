@@ -100,6 +100,30 @@ Pass conditions:
 | no `--harness` / `--model` | attempt records `harness: opencode`, `modelTag: unknown` | pass both flags |
 | reading `score` directly | shows `0` while queued | read `scoringState` |
 
+## Calibration observed on 2026-12-14 (attempt 159801)
+
+| fact | value |
+|---|---|
+| score | **72.3333** / 100, `outcome: partial`, `trace_factor: 1` |
+| granularity | `harbor_reward 0.72333333` → **217 / 300** checks; best on the board 73.6667 = 221/300 |
+| distance to the top | **4 checks** (1.33 points) |
+| population | 368 attempts, every one inside 71.3–73.7 |
+| rank | ~21st → top ~6% |
+| what could not be seen | the scoring log (server grants it to the challenge owner only), so the 4 missing checks cannot be named |
+
+Three consequences for the next project:
+
+1. **This is a narrow-band task.** A 2.4-point spread across 368 attempts means most
+   of the score is a fixed component and only a handful of checks move. Do not
+   read "72.3" as "the code is bad", and do not expect a rewrite to jump to 90.
+2. **Without the verifier log, retrying is blind.** We could not name the 4
+   missing checks, so spending attempt #2 would have been guessing. With a
+   5-attempt budget, stop when the remaining gap cannot be named.
+3. **Two independent `dsh` runs landed on exactly 72.3333** (ours and 158919),
+   and the whole board clusters by harness/model. The agent-side run appears to
+   dominate the check count more than the skill text does — worth testing on the
+   next challenge: same skill, two harnesses, compare.
+
 ## Reusing this for another challenge
 
 Only two things change: `--challenge-id`, and the domain logic in the skill.
