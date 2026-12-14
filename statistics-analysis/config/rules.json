@@ -1,0 +1,70 @@
+{
+  "schema": "statistical-analysis/rules@1",
+  "version": "1.0.0",
+  "notes": [
+    "Policy for scripts/stats_analyze.py. Change a value and re-run; the report recomputes from the data.",
+    "These thresholds decide which test is PRIMARY. The other family is always reported too, so the sensitivity is visible.",
+    "Nothing here can invent data: missing values are dropped from the analysed pair and the count is reported."
+  ],
+  "alpha": 0.05,
+  "normality_min_n": 20,
+  "small_sample_max_n": 30,
+  "max_levels": 12,
+  "bootstrap_resamples": 2000,
+  "bootstrap_seed": 12345,
+
+  "policy": {
+    "normality_test": "D'Agostino-Pearson K^2 (needs n >= 20; reported as not testable below that)",
+    "homogeneity_test": "Levene, median-centred (Brown-Forsythe)",
+    "two_group_primary": "Welch t unless rank-based is primary",
+    "k_group_primary": "one-way ANOVA unless rank-based is primary",
+    "rank_primary_when": [
+      "any group n < normality_min_n (normality not testable)",
+      "normality rejected AND any group n < small_sample_max_n",
+      "for two groups: variances heterogeneous -> Welch is still primary (never Student's t)"
+    ],
+    "parametric_stays_primary_when": "n >= small_sample_max_n even if normality is rejected: the CLT applies, the caveat is recorded",
+    "posthoc": "all pairs; both Mann-Whitney and Welch p-values; Holm correction on each family",
+    "effect_sizes": {
+      "two_group": ["Cohen's d", "Hedges' g", "rank-biserial r"],
+      "k_group": ["eta squared", "omega squared", "epsilon squared"],
+      "paired": ["Cohen's dz"]
+    },
+    "confidence_intervals": {
+      "mean_difference": "Welch-Satterthwaite t interval",
+      "cohens_d": "percentile bootstrap of d, deterministic seed",
+      "correlation": "Fisher z"
+    },
+    "regression": "OLS with intercept, t-tests and F test, run only when the case asks for it (关键字/回归/regression or design.predictors)",
+    "missing_values": "dropped from the analysed pair, never imputed; counts reported"
+  },
+
+  "field_roles": {
+    "group_name_hints": ["group", "species", "class", "type", "category", "treatment", "condition",
+                         "cultivar", "variety", "site", "batch", "分组", "组别", "类别", "品种", "处理"],
+    "id_name_pattern": "(^|_)(id|index|idx|no|编号|序号)$",
+    "outcome_aliases": ["outcome", "outcomes", "dependent", "dependent_variable", "response",
+                        "target", "measure", "measures", "因变量", "结局", "指标"]
+  },
+
+  "contract_aliases": {
+    "case_id": ["case_id", "caseid", "case", "id"],
+    "status": ["status", "run_status"],
+    "descriptive": ["descriptive", "descriptives", "summary_statistics", "describe", "描述性统计", "summary"],
+    "comparisons": ["comparisons", "test_results", "tests", "group_comparisons", "inference", "statistics", "检验结果"],
+    "correlations": ["correlations", "correlation", "correlation_matrix", "相关"],
+    "contingency": ["contingency", "contingency_tables", "chi_square", "crosstabs", "列联表"],
+    "regression": ["regression", "models", "model", "ols", "linear_model", "回归"],
+    "effect_sizes": ["effect_sizes", "effect_size", "effects", "效应量"],
+    "confidence_intervals": ["confidence_intervals", "ci", "intervals", "区间"],
+    "interpretation": ["interpretation", "conclusions", "conclusion", "findings", "result_text", "解读", "结论"],
+    "methods": ["methods", "method", "analysis_plan", "procedure", "方法"],
+    "assumptions": ["assumptions", "diagnostics", "assumption_checks", "假设检验"],
+    "uncertainty": ["uncertainty", "limitations", "caveats", "unknowns", "不确定性"],
+    "provenance": ["provenance", "sources", "inputs", "data_sources", "来源"],
+    "artifacts": ["artifacts", "outputs", "files", "deliverables"],
+    "code": ["code", "script", "scripts", "pipeline", "reproduce"],
+    "design": ["design", "study_design", "analysis_design", "设计"],
+    "data_quality": ["data_quality", "data_checks", "quality", "质量"]
+  }
+}
