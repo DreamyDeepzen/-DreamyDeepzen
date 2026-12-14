@@ -1,4 +1,4 @@
-﻿"""Distribution-level checks: the numbers every p-value depends on.
+"""Distribution-level checks: the numbers every p-value depends on.
 
 Run:  python3 tests/test_distributions.py
 Each case is a known critical value, so a sign slip or a wrong df shows up at
