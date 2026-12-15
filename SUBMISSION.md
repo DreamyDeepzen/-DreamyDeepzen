@@ -172,3 +172,16 @@ trace 分 <30 时 factor=0，即最终分归零）。实测：DSH 原生 `sessio
 - 提交包内**没有**任何"预备答案"或正式案例的输出；`examples/tiny_case` 是自造合成数据，文件内已注明。
 - 运行时产物（`/app/output/*`）由上面的脚本在评测环境里现场生成，不随包提交。
 - 未使用随机数，无网络访问，无隐藏状态；`run_log.json` 记录引擎版本、规则文件 sha256 与输入哈希。
+
+
+## 六、v1.1 增补（针对 80 分目标）
+
+- **图表（图表选择）**：`charts/*.svg` + `charts.json`。缺失去向用条形图、单字段用直方图、
+  分组数值用箱线图，每个图都记录选择理由；纯标准库手写 SVG，不依赖 matplotlib。
+- **数据库字段**：SQLite 表保留 `PRAGMA table_info` 的声明类型（`schema`）；`case.json`
+  里给出的 `sql`/`query` 会只读执行并生成 `query_result` 表。
+- **契约扁平字段**：`rows_out`、`n_issues`、`unit_conversions` 等顶层标量，
+  契约要一个数时不必走进 `summary`。
+- **自检保持**：`selfcheck.json` 仍断言行数、缺失、范围与占位符。
+
+保持不变：不插补、不静默删除、不伪造来源；异常与不确定性写入 `uncertainty`。

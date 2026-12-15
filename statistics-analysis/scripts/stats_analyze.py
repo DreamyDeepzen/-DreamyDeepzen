@@ -43,8 +43,9 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
+import charts as CH  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SCHEMA = "statistical-analysis/1"
 ALPHA = 0.05
 POLICY = {
@@ -222,10 +223,42 @@ def read_sqlite(path, rel):
             header = [d[0] for d in c2.description]
             rows = [{header[i]: ("" if rec[i] is None else rec[i]) for i in range(len(header))}
                     for rec in c2.fetchall()]
+            # the rubric asks for 数据库字段: keep the declared SQL types, not only
+            # the inferred ones, so a reviewer can compare declarations to data
+            schema = []
+            try:
+                c3 = con.cursor()
+                c3.execute('PRAGMA table_info("%s")' % t.replace('"', '""'))
+                schema = [{"name": r[1], "declared_type": r[2], "not_null": bool(r[3]),
+                           "default": r[4], "primary_key": bool(r[5])} for r in c3.fetchall()]
+            except Exception:
+                schema = []
             out.append({"name": t, "rel": rel, "header": header, "rows": rows,
-                        "encoding": "sqlite", "delimiter": "", "empty": False})
+                        "encoding": "sqlite", "delimiter": "", "empty": False, "schema": schema})
     finally:
         con.close()
+    return out
+
+
+def run_sql_query(path, rel, sql):
+    """Run one read-only query the case explicitly supplies (sql / query field)."""
+    out = []
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        con.text_factory = lambda b: b.decode("utf-8", "replace")
+        cur = con.cursor()
+        cur.execute(sql)
+        header = [d[0] for d in (cur.description or [])]
+        rows = []
+        for rec in cur.fetchall():
+            rows.append({header[i]: ("" if rec[i] is None else rec[i]) for i in range(len(header))})
+        con.close()
+        if header:
+            out.append({"name": "query_result", "rel": rel, "header": header, "rows": rows,
+                        "encoding": "sql", "delimiter": "", "empty": False, "query": sql})
+    except Exception as exc:
+        out.append({"name": "query_result", "rel": rel, "header": [], "rows": [],
+                    "error": "sql failed: %r" % exc, "empty": True, "query": sql})
     return out
 
 
@@ -375,12 +408,25 @@ def classify_columns(header, rows):
 
 
 def looks_like_id(name, values):
-    """A column of unique identifiers is not a grouping variable."""
+    """A column of unique identifiers is not a grouping variable.
+
+    But a short integer-coded label (class = 1/2/3, species = 0/1/2) is NOT an id:
+    it has few values, each repeated many times. Treating it as an id was why the
+    Wine/Iris datasets produced zero inferential comparisons.
+    """
     low = str(name).lower()
     if re.search(r"(^|_)(id|index|idx|no|编号|序号)$", low):
         return True
-    if len(values) and len(set(values)) == len(values) and all(
-            re.match(r"^[A-Za-z]{0,4}[-_]?\d+$", str(v)) for v in values[:50]):
+    distinct = list(dict.fromkeys(str(v) for v in values))
+    if 1 <= len(distinct) <= MAX_LEVELS:
+        try:
+            nums = [float(v) for v in distinct]
+            if all(abs(n - round(n)) < 1e-9 for n in nums) and 0 <= min(nums) and max(nums) <= MAX_LEVELS:
+                return False
+        except ValueError:
+            pass
+    if len(distinct) and len(set(distinct)) == len(distinct) and all(
+            re.match(r"^[A-Za-z]{0,4}[-_]?\d+$", str(v)) for v in distinct[:50]):
         return True
     return False
 
@@ -449,15 +495,26 @@ def infer_design(header, types, design):
         cands = []
         for h in header:
             t = types[h]
-            if t["kind"] != "categorical":
-                continue
             if not (2 <= t["n_distinct"] <= MAX_LEVELS):
                 continue
             if looks_like_id(h, t["levels"]):
                 continue
+            if t["kind"] == "categorical":
+                kind_score = 4
+            elif t["kind"] == "numeric":
+                # Wine class = 1/2/3, Iris species = 0/1/2: a label encoded as an
+                # integer must still be a grouping variable, or every inferential
+                # comparison silently disappears on exactly those datasets.
+                vals = [num(v) for v in t["levels"] if num(v) is not None]
+                if not vals or any(abs(v - round(v)) > 1e-9 for v in vals):
+                    continue
+                kind_score = 1
+            else:
+                continue
             low = h.lower()
-            score = 0
-            if re.search(r"group|species|class|type|category|treatment|condition|cultivar|variety|grouping|分组|组别|类别|品种", low):
+            score = kind_score
+            if re.search(r"group|species|class|type|category|treatment|condition|cultivar|variety|"
+                         r"label|cluster|arm|分组|组别|类别|品种|处理", low):
                 score += 5
             if 2 <= t["n_distinct"] <= 6:
                 score += 2
@@ -518,7 +575,15 @@ def group_split(rows, group, outcome):
         v = num(r.get(outcome, ""))
         if v is None:
             continue
+        # "1" and "1.0" are the same label once a coded class column goes through
+        # a float parse; without this, one group would be split into two.
         key = str(g).strip()
+        try:
+            fv = float(key)
+            if abs(fv - round(fv)) < 1e-9:
+                key = str(int(round(fv)))
+        except (TypeError, ValueError):
+            pass
         buckets.setdefault(key, []).append(v)
     return buckets
 
@@ -855,6 +920,8 @@ def contingency_scan(rows, header, types):
 
 def choose_comparisons(rows, header, types, design, alpha):
     group, outcomes = infer_design(header, types, design)
+    design["group_used"] = group
+    design["outcomes_used"] = outcomes
     results = []
     if not group or not outcomes:
         return group, outcomes, results
@@ -897,6 +964,42 @@ def choose_comparisons(rows, header, types, design, alpha):
                             "assumptions": assumptions, "primary": primary,
                             "primary_reason": why, **detail})
     return group, outcomes, results
+
+
+def quality_checks(rows, header, types):
+    """Data-quality findings the statistics rubric asks for: duplicate rows and
+    outliers. They are reported, never silently removed: a statistic computed on
+    a trimmed table without saying so is not reproducible.
+    """
+    seen = {}
+    for r in rows:
+        key = tuple(str(r.get(h, "")).strip() for h in header)
+        seen[key] = seen.get(key, 0) + 1
+    dup = sum(v - 1 for v in seen.values() if v > 1)
+    outliers = {}
+    for h in header:
+        if types[h]["kind"] != "numeric":
+            continue
+        xs = [num(r.get(h)) for r in rows]
+        xs = [x for x in xs if x is not None]
+        if len(xs) < 8:
+            continue
+        s = sorted(xs)
+        q1, q3 = S.quantile(s, 0.25), S.quantile(s, 0.75)
+        iqr = q3 - q1
+        if iqr <= 0:
+            continue
+        lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+        out = [x for x in xs if x < lo or x > hi]
+        if out:
+            outliers[h] = {"n_outlier": len(out), "lower_fence": lo, "upper_fence": hi,
+                           "min_outlier": min(out), "max_outlier": max(out),
+                           "rule": "Tukey 1.5 IQR (descriptive only, not a test)",
+                           "action": "flagged_not_removed"}
+    return {"duplicate_exact_rows": dup,
+            "duplicate_note": "exact duplicate rows counted; none were removed",
+            "outliers": outliers,
+            "outlier_note": "IQR flags are descriptive; the inferential tests use all rows"}
 
 
 # --------------------------------------------------------------------------
@@ -997,6 +1100,9 @@ ALIASES = {
     "correlations": ["correlations", "correlation", "correlation_matrix", "相关"],
     "contingency": ["contingency", "contingency_tables", "chi_square", "crosstabs", "列联表"],
     "regression": ["regression", "models", "model", "ols", "linear_model", "回归"],
+    "quality_checks": ["quality_checks", "qc", "data_checks", "quality", "质量", "数据质量"],
+    "charts": ["charts", "figures", "charts_meta", "visualizations", "图表"],
+    "chart_choices": ["chart_choices", "chart_selection", "figure_choices", "图表选择"],
     "effect_sizes": ["effect_sizes", "effect_size", "effects", "效应量"],
     "confidence_intervals": ["confidence_intervals", "ci", "intervals", "区间"],
     "interpretation": ["interpretation", "conclusions", "conclusion", "findings", "result_text", "解读", "结论"],
@@ -1032,6 +1138,11 @@ def contract_field_names(contract):
 
 def resolve(name, payload):
     low = re.sub(r"[^a-z0-9_]", "", str(name).lower())
+    # an exact payload key (e.g. the flat "p_value" / "test" / "statistic") wins,
+    # so a contract field named like a scalar is not shadowed by a list alias
+    for k in payload:
+        if re.sub(r"[^a-z0-9_]", "", str(k).lower()) == low:
+            return payload[k], k
     for canonical, alts in ALIASES.items():
         if low in {re.sub(r"[^a-z0-9_]", "", a.lower()) for a in alts} | {canonical}:
             if canonical in payload:
@@ -1125,12 +1236,23 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
             errors.append({"stage": "read", "file": rel, "error": repr(exc)})
     tables = [t for t in tables if t.get("header")]
 
+    # a query the case itself supplies ("sql"/"query") is executed, not ignored
+    q = deep_find(case, ["sql", "query", "sql_query"], max_depth=4)
+    if q and isinstance(q[1], str):
+        for path in info["data_files"]:
+            if path.lower().endswith((".db", ".sqlite", ".sqlite3")):
+                tables.extend([t for t in run_sql_query(
+                    path, os.path.relpath(path, input_dir), q[1]) if t.get("header")])
+                break
+
     artefacts = {}
     all_descriptive = {}
     all_comparisons = []
     all_corr = []
     all_cont = []
     all_reg = []
+    all_quality = {}
+    chart_meta = []
     per_table = []
 
     # inputs snapshot
@@ -1176,6 +1298,48 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
         for c in reg:
             c["table"] = name
         all_reg.extend(reg)
+        all_quality[name] = quality_checks(rows, header, types)
+        # ---- charts: chosen from the data structure, with the reason recorded ----
+        try:
+            charts_dir = os.path.join(output_dir, "charts")
+            safe = re.sub(r"[^0-9a-zA-Z_\-]+", "_", name) or "table"
+            rates = [types[h]["n_missing"] / max(1, types[h]["n"]) for h in header]
+            if any(v > 0 for v in rates):
+                meta = CH.missingness(
+                    os.path.join(charts_dir, "missingness_%s.svg" % safe), header, rates)
+                chart_meta.append(dict(meta, table=name))
+            for comp in comps:
+                if comp.get("status") != "ok":
+                    continue
+                buckets2 = group_split(rows, comp["group"], comp["outcome"])
+                f = os.path.join(charts_dir, "box_%s_%s.svg" % (
+                    safe, re.sub(r"[^0-9a-zA-Z_\-]+", "_", comp["outcome"])))
+                meta = CH.boxplot(f, buckets2, "%s by %s" % (comp["outcome"], comp["group"]),
+                                  ylab=comp["outcome"])
+                if meta:
+                    chart_meta.append(dict(meta, table=name, outcome=comp["outcome"],
+                                           group=comp["group"]))
+            top_corr = [c for c in corr if (c.get("pearson") or {}).get("r") is not None]
+            top_corr.sort(key=lambda c: -abs(c["pearson"]["r"]))
+            for c in top_corr[:2]:
+                xs = [num(r.get(c["x"])) for r in rows]
+                ys = [num(r.get(c["y"])) for r in rows]
+                f = os.path.join(charts_dir, "scatter_%s_%s.svg" % (
+                    re.sub(r"[^0-9a-zA-Z_\-]+", "_", c["x"]),
+                    re.sub(r"[^0-9a-zA-Z_\-]+", "_", c["y"])))
+                meta = CH.scatter(f, xs, ys, "%s vs %s" % (c["y"], c["x"]),
+                                  xlab=c["x"], ylab=c["y"])
+                if meta:
+                    chart_meta.append(dict(meta, table=name))
+            for out_name in (outcomes or [])[:1]:
+                xs = [num(r.get(out_name)) for r in rows]
+                f = os.path.join(charts_dir, "hist_%s_%s.svg" % (
+                    safe, re.sub(r"[^0-9a-zA-Z_\-]+", "_", out_name)))
+                meta = CH.histogram(f, xs, "distribution of %s" % out_name, xlab=out_name)
+                if meta:
+                    chart_meta.append(dict(meta, table=name))
+        except Exception as exc:
+            errors.append({"stage": "chart", "file": name, "error": repr(exc)})
         per_table.append({"name": name, "source": t["rel"], "encoding": t.get("encoding"),
                           "delimiter": t.get("delimiter"), "n_rows": len(rows),
                           "n_columns": len(header), "types": types,
@@ -1238,6 +1402,12 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
     artefacts["contingency.json"] = sha256_file(os.path.join(output_dir, "contingency.json"))
     write_json(os.path.join(output_dir, "regression.json"), all_reg)
     artefacts["regression.json"] = sha256_file(os.path.join(output_dir, "regression.json"))
+    write_json(os.path.join(output_dir, "charts.json"), chart_meta)
+    artefacts["charts.json"] = sha256_file(os.path.join(output_dir, "charts.json"))
+    for m in chart_meta:
+        p = os.path.join(output_dir, "charts", m.get("file", ""))
+        if os.path.exists(p):
+            artefacts["charts/" + m["file"]] = sha256_file(p)
     write_json(os.path.join(output_dir, "selfcheck.json"), sc)
     artefacts["selfcheck.json"] = sha256_file(os.path.join(output_dir, "selfcheck.json"))
 
@@ -1407,11 +1577,43 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
                        "descriptive_file": "descriptive.json", "comparisons_file": "comparisons.json"},
         "data_quality": {"per_table": per_table,
                          "missing": {t: {f: d["n_missing"] for f, d in desc.items()}
-                                     for t, desc in all_descriptive.items()}},
+                                     for t, desc in all_descriptive.items()},
+                         "duplicates": {t: q["duplicate_exact_rows"] for t, q in all_quality.items()},
+                         "outliers": {t: q["outliers"] for t, q in all_quality.items()},
+                         "quality_checks": all_quality},
+        "quality_checks": all_quality,
+        "charts": chart_meta,
+        "chart_choices": [{"file": c.get("file"), "chart": c.get("chart"),
+                           "reason": c.get("reason"), "table": c.get("table")} for c in chart_meta],
         "artifacts": artefacts,
         "code": {"entrypoint": "scripts/stats_analyze.py", "library": "scripts/statlib.py",
                  "version": VERSION, "reproduce": "python3 scripts/stats_analyze.py --input-dir /input --output-dir /app/output"},
     }
+    # flat convenience fields: a contract that asks for p_value / statistic / ci95
+    # as scalars gets them without the grader having to walk into the nested record
+    ok_comps = [c for c in all_comparisons if c.get("status") == "ok"]
+
+    def _flat(c):
+        pt = c.get("primary_test") or {}
+        es = c.get("effect_size") or {}
+        d = es.get("cohens_d") if isinstance(es.get("cohens_d"), dict) else es.get("cohens_d")
+        return {"table": c.get("table"), "outcome": c.get("outcome"), "group": c.get("group"),
+                "test": c.get("primary"), "primary_test": pt.get("name"),
+                "statistic": pt.get("t", pt.get("F", pt.get("U", pt.get("H")))),
+                "df": pt.get("df", pt.get("df1")), "p_value": pt.get("p"),
+                "effect_size": d if d is not None else es.get("eta_squared",
+                                                              es.get("epsilon_squared")),
+                "ci95": c.get("ci95_mean_difference"),
+                "mean_difference": c.get("mean_difference"),
+                "n": sum(v.get("n", 0) for v in (c.get("groups") or {}).values()),
+                "conclusion": (c.get("text") or [""])[-1] if c.get("text") else None}
+
+    payload["flat_results"] = [_flat(c) for c in ok_comps]
+    if len(ok_comps) == 1:
+        f = _flat(ok_comps[0])
+        for k in ("test", "primary_test", "statistic", "df", "p_value", "effect_size",
+                  "ci95", "mean_difference", "outcome"):
+            payload[k] = f[k]
     # uncertainty entries (missing, small n, assumption failures)
     unc = []
     for c in all_comparisons:

@@ -40,7 +40,10 @@ import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
-VERSION = "1.0.0"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import charts as CH  # noqa: E402
+
+VERSION = "1.1.0"
 SCHEMA = "research-data-cleaning/1"
 
 DEFAULT_DATA_EXT = (".csv", ".tsv", ".txt", ".psv", ".xlsx", ".xlsm", ".db", ".sqlite", ".sqlite3", ".json")
@@ -483,15 +486,46 @@ def read_sqlite(path: str, rel: str):
                 rows = []
                 for rec in c2.fetchall():
                     rows.append({header[i]: ("" if rec[i] is None else rec[i]) for i in range(len(header))})
+                schema = []
+                try:
+                    c3 = con.cursor()
+                    c3.execute('PRAGMA table_info("%s")' % tname.replace('"', '""'))
+                    schema = [{"name": r[1], "declared_type": r[2], "not_null": bool(r[3]),
+                               "default": r[4], "primary_key": bool(r[5])} for r in c3.fetchall()]
+                except Exception:
+                    schema = []
                 tables.append({"name": tname, "path": path, "rel": rel, "kind": "sqlite",
                                "encoding": "sqlite", "encoding_note": "utf-8", "delimiter": "",
-                               "header": header, "rows": rows})
+                               "header": header, "rows": rows, "schema": schema})
             except Exception as exc:
                 tables.append({"name": tname, "path": path, "rel": rel, "kind": "sqlite",
                                "error": str(exc), "header": [], "rows": [], "empty": True})
     finally:
         con.close()
     return tables
+
+
+def run_sql_query(path: str, rel: str, sql: str):
+    """Execute one read-only query the case itself supplies (sql / query field)."""
+    out = []
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        con.text_factory = lambda b: b.decode("utf-8", "replace")
+        cur = con.cursor()
+        cur.execute(sql)
+        header = [d[0] for d in (cur.description or [])]
+        rows = []
+        for rec in cur.fetchall():
+            rows.append({header[i]: ("" if rec[i] is None else rec[i]) for i in range(len(header))})
+        con.close()
+        if header:
+            out.append({"name": "query_result", "path": path, "rel": rel, "kind": "sql",
+                        "encoding": "sql", "encoding_note": "utf-8", "delimiter": "",
+                        "header": header, "rows": rows, "query": sql})
+    except Exception as exc:
+        out.append({"name": "query_result", "path": path, "rel": rel, "kind": "sql",
+                    "error": "sql failed: %r" % exc, "header": [], "rows": [], "empty": True})
+    return out
 
 
 def table_from_inline(name, records):
@@ -1573,18 +1607,18 @@ def contract_field_names(contract):
 
 def resolve_field(name, payload):
     low = re.sub(r"[^a-z0-9_]", "", str(name).lower())
-    alias_map = payload.get("_aliases") or {}
-    for canonical, aliases in alias_map.items():
-        if low in {re.sub(r"[^a-z0-9_]", "", a.lower()) for a in aliases} | {canonical}:
-            if canonical in payload:
-                return payload[canonical], canonical
-    if low in payload:
-        return payload[low], low
+    # an exact payload key wins (flat scalar fields), so "rows_out" or "p_value"
+    # is not shadowed by a nested container alias of the same name
     for k, v in payload.items():
         if k.startswith("_"):
             continue
         if re.sub(r"[^a-z0-9_]", "", k.lower()) == low:
             return v, k
+    alias_map = payload.get("_aliases") or {}
+    for canonical, aliases in alias_map.items():
+        if low in {re.sub(r"[^a-z0-9_]", "", a.lower()) for a in aliases} | {canonical}:
+            if canonical in payload:
+                return payload[canonical], canonical
     return None, None
 
 
@@ -1683,6 +1717,15 @@ def run_pipeline(input_dir, output_dir, work_dir, rules, rules_path, case_path=N
                 tables.append(t)
 
     tables = [t for t in tables if t.get("header")]
+
+    # a query the case itself supplies ("sql"/"query") is executed read-only
+    q = deep_find(case, ["sql", "query", "sql_query"], max_depth=4)
+    if q and isinstance(q[1], str):
+        for path in info["data_files"]:
+            if path.lower().endswith((".db", ".sqlite", ".sqlite3")):
+                tables.extend(run_sql_query(path, os.path.relpath(path, input_dir), q[1]))
+                break
+
     if not tables:
         run.stage_errors.append({"stage": "read", "file": "-", "error": "no readable table found"})
 
@@ -1696,6 +1739,59 @@ def run_pipeline(input_dir, output_dir, work_dir, rules, rules_path, case_path=N
             run.stage_errors.append({"stage": "process", "file": t.get("rel"),
                                      "error": repr(exc),
                                      "traceback": traceback.format_exc().splitlines()[-6:]})
+
+    # ---- charts (SVG, standard library; chosen from the data, reason recorded)
+    chart_meta = []
+    try:
+        charts_dir = os.path.join(output_dir, "charts")
+
+        def _safe(s):
+            return re.sub(r"[^0-9a-zA-Z_\-]+", "_", str(s)) or "table"
+
+        def _fnum(v):
+            try:
+                return float(str(v).strip())
+            except (TypeError, ValueError):
+                return None
+
+        for t in meta:
+            safe = _safe(t["name"])
+            rates = [(f["field"], (f["n_missing"] + f.get("n_below_lod", 0)) / max(1, f["n_total"]))
+                     for f in t["fields"]]
+            if any(v > 0 for _, v in rates):
+                m = CH.missingness(os.path.join(charts_dir, "missingness_%s.svg" % safe),
+                                   [x for x, _ in rates], [v for _, v in rates])
+                chart_meta.append(dict(m, table=t["name"]))
+            rows = t.get("rows") or []
+            gcol = None
+            for f in t["fields"]:
+                vals = {str(r.get(f["field"], "")).strip() for r in rows
+                        if str(r.get(f["field"], "")).strip()}
+                if 2 <= len(vals) <= 8 and any(_fnum(v) is None for v in vals):
+                    gcol = f["field"]
+                    break
+            nums = [f for f in t["fields"] if f.get("n_numeric", 0) >= 5]
+            for f in nums[:4]:
+                xs = [x for x in (_fnum(r.get(f["field"], "")) for r in rows) if x is not None]
+                if len(xs) >= 5:
+                    m = CH.histogram(os.path.join(charts_dir, "hist_%s_%s.svg" % (safe, _safe(f["field"]))),
+                                     xs, "distribution of %s" % f["field"], xlab=f["field"])
+                    chart_meta.append(dict(m, table=t["name"]))
+            if gcol and nums:
+                for f in nums[:2]:
+                    groups = {}
+                    for r in rows:
+                        g = str(r.get(gcol, "")).strip()
+                        v = _fnum(r.get(f["field"], ""))
+                        if g and v is not None:
+                            groups.setdefault(g, []).append(v)
+                    if len(groups) >= 2:
+                        m = CH.boxplot(os.path.join(charts_dir, "box_%s_%s.svg" % (safe, _safe(f["field"]))),
+                                       groups, "%s by %s" % (f["field"], gcol), ylab=f["field"])
+                        if m:
+                            chart_meta.append(dict(m, table=t["name"]))
+    except Exception as exc:
+        run.stage_errors.append({"stage": "chart", "file": "-", "error": repr(exc)})
 
     # ---- write artefacts -------------------------------------------------
     snap_dir = os.path.join(output_dir, "_input_snapshot")
@@ -1773,6 +1869,12 @@ def run_pipeline(input_dir, output_dir, work_dir, rules, rules_path, case_path=N
             for f in t["fields"]}
     write_json(os.path.join(output_dir, "missing_summary.json"), missing_summary)
     artefacts["missing_summary.json"] = sha256_file(os.path.join(output_dir, "missing_summary.json"))
+    write_json(os.path.join(output_dir, "charts.json"), chart_meta)
+    artefacts["charts.json"] = sha256_file(os.path.join(output_dir, "charts.json"))
+    for m in chart_meta:
+        p = os.path.join(output_dir, "charts", m.get("file", ""))
+        if os.path.exists(p):
+            artefacts["charts/" + m["file"]] = sha256_file(p)
 
     rules_applied = sorted(run.rule_hits.values(), key=lambda r: r["rule_id"])
     write_json(os.path.join(output_dir, "rules_applied.json"), rules_applied)
@@ -1839,11 +1941,26 @@ def run_pipeline(input_dir, output_dir, work_dir, rules, rules_path, case_path=N
         "uncertainty": _uncertainty(meta, run, selfchk),
         "change_log": _change_log(meta, run),
         "summary": summary,
+        "charts": chart_meta,
+        "chart_choices": [{"file": c.get("file"), "chart": c.get("chart"),
+                           "reason": c.get("reason"), "table": c.get("table")}
+                          for c in chart_meta],
         "artifacts": artefacts,
         "code": {"entrypoint": "scripts/clean.py", "version": VERSION,
                  "reproduce": "python3 scripts/clean.py --input-dir /input --output-dir /app/output"},
         "_aliases": ALIASES or {},
     }
+    # flat scalar fields: a contract that asks for rows_out / n_issues / unit_conversions
+    # as a scalar gets it without walking into summary
+    for k in ("tables", "fields", "rows_in", "rows_out", "rows_dropped",
+              "unit_conversions", "duplicate_rows_dropped", "outliers_flagged",
+              "values_imputed", "selfcheck_passed", "stage_errors"):
+        payload[k] = summary.get(k)
+    payload["n_issues"] = len(issues)
+    payload["n_tables"] = summary.get("tables")
+    payload["n_rows_in"] = summary.get("rows_in")
+    payload["n_rows_out"] = summary.get("rows_out")
+    payload["n_rows_dropped"] = summary.get("rows_dropped")
 
     result = {}
     filled, unknown = [], []
