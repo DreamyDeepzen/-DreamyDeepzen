@@ -1,0 +1,100 @@
+# SUBMISSION — 科研数据库查询与分析
+
+> 本提交只含文本文件（示例数据为 CSV），不含账号凭证或 API Key。文中数字均可用包内脚本重跑；不声称平台评分。
+
+## 一、好任务：为什么值得做
+
+科研数据库场景里，失败往往不是"写不出一句 SQL"，而是：
+
+| 典型问题 | 后果 |
+|---|---|
+| 表名/字段名猜错，报错后无法定位 | 卡住，或换一个"差不多"的字段硬答 |
+| 漏写/写错连接条件，一对多连接后行数膨胀 | 均值被重复行拉偏，结论错 |
+| 把 `class = 1/2/3` 这种编码标签当数值求平均 | 均值没有意义 |
+| 缺失值当 0 参与聚合，且不说 NULL 被跳过了 | 口径错、报告错 |
+| 结果对了，但说不清字段含义、单位、口径 | 结果进不了正式科研流程 |
+| 导出的表与报告的数值对不上，无法回查查询 | 无法复核 |
+
+所以这题考的是**连接、查询、抽取、字段解释、跨表分析**这条链上每一步能否被复核，
+而不是 SQL 的长度。
+
+## 二、好作品：Skill 怎么用
+
+```bash
+python3 <skill>/scripts/db_analyze.py --input-dir /input --output-dir /app/output
+# 追加模型写的查询（可重复），或剖析所有表
+python3 <skill>/scripts/db_analyze.py --input-dir /input --output-dir /app/output \
+    --sql "SELECT arm, COUNT(*) n, AVG(value) m FROM samples GROUP BY arm"
+python3 <skill>/scripts/db_analyze.py --input-dir /input --output-dir /app/output --profile
+```
+
+一条命令完成：发现输入 → 把全部 SQLite 表与 CSV 导入**同一个内存只读库** →
+生成 schema 卡 → 读数据字典并映射字段 → 执行 case 提供的 SQL 与 `--sql` →
+错误诊断 → JOIN 粒度检查 → 数据质量 → 导出 CSV/图表 → 自检 → 契约化的 `result.json`。
+
+**核心机制**：
+
+1. **只读**：`PRAGMA query_only=ON`；写操作被拒绝并记录，不修改源库。
+2. **报错即诊断**：`no such table/column` 给出最近似名称；`ambiguous column` 指出哪些表都有；
+   写操作说明只读原因。失败查询保留错误与诊断，绝不用猜的数替代。
+3. **连接粒度检查**：解析 `JOIN … ON a.x = b.y`，解析表别名，在两侧比较
+   `COUNT(*)` 与 `COUNT(DISTINCT key)`；不唯一 → 明确警告"一对多，连接会膨胀行数"。
+   这是"行数膨胀"的可操作防线。
+4. **字段含义来自数据字典**：`dictionary.json` 映射 case 给的说明/单位；字典没写的字段**明确说没写**，
+   不靠列名猜。
+5. **质量检查**：重复行、Tukey 1.5-IQR 异常值、空列、数值型文本、整数编码标签
+   （`class`=1/2/3 必须 GROUP BY，不能 AVG）。
+6. **自检**：导出 CSV 的行数/列名与报告一致；每个失败查询都有诊断。
+
+**输出**：`schema.json`、`dictionary.json`、`queries.json`、`results/qNN.csv`、
+`data_quality.json`、`join_checks`（在 result.json 内）、`charts.json` + `charts/*.svg`、
+`report.md`、`selfcheck.json`、`run_log.json`、`provenance.json`、`result.json`（契约驱动 + 扁平标量）。
+
+**不适用**：远程/需鉴权数据库、schema 变更、跨库联邦查询、需要写回的 ETL。
+
+## 三、好效果：为什么比"直接让 Agent 写 SQL"好
+
+| 维度 | 基础 Agent | 本 Skill |
+|---|---|---|
+| 表/字段名 | 猜，报错再试 | 先读 schema 卡；报错给最近似名称 |
+| 连接 | 容易漏条件、膨胀 | 连接键唯一性检查 + 明确警告 |
+| 字段含义 | 从列名猜 | 数据字典为准；缺字典就说缺 |
+| 编码标签 | 可能被 AVG | 明确标为 label-coded |
+| 失败 | 换个数或沉默 | 失败是结果：错误 + 诊断 + status=partial |
+| 复核 | 只有一段 SQL | SQL + schema 版本 + 源哈希 + 结果 CSV + 自检 |
+| 换机器重跑 | 不一定 | 逐字节相同（无随机数） |
+
+**本机可复现的证据**：
+
+```bash
+python3 scripts/stress_test.py
+#   -> STRESS PASS 13/13：
+#     空输入 blocked；空库 complete；错表名/错列名/歧义列/写操作 全部给出诊断类别；
+#     非唯一连接键被标记 fan-out；重复行被计数；整型编码列被标 label-coded；
+#     纯 CSV、中文字段名、无 sql、--profile 均正常。
+```
+
+另外在 UCI Wine（178 行，14 列）与自建 SQLite 双表上验证过：
+`class` 字段被识别为编码标签、跨表连接在非唯一键上被正确标记为膨胀风险、
+`q00` 结果 CSV 行数与报告一致。
+
+## 四、边界与不确定性（主动写进 uncertainty）
+
+- 仅 SQLite 方言；CSV 导入会做类型推断（带前导零的编码列可能变 INTEGER，请看 schema 卡）。
+- JOIN 粒度检查只覆盖 `ON a.x = b.y` 的等值连接；`USING`、子查询和含函数的连接条件不解析。
+- 异常值只标记不删除；缺失值语义（未知 vs 真零）需要使用者明确。
+- 图表为 SVG（无 PNG 渲染器）；发表级图件见可视化作品。
+- 不连远程数据库，不做 schema 变更。
+
+## 五、包内容
+
+```
+SKILL.md                      技能入口（YAML frontmatter）
+config/rules.json             只读策略、诊断规则、契约别名
+scripts/db_analyze.py         流水线
+scripts/charts.py             无依赖 SVG 图表
+scripts/stress_test.py        13 个对抗场景
+references/sql-patterns.md    粒度/膨胀/NULL/日期/编码标签
+examples/tiny_case/           合成 CSV + SQL 示例（非正式案例）
+examples/demo-run.sh          运行 + 确定性校验
+```

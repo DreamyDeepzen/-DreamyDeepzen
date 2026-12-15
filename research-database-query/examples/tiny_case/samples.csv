@@ -1,0 +1,11 @@
+﻿sample_id,arm,site,value,note
+s01,ctrl,north,1.20,
+s02,trt,north,2.40,
+s03,ctrl,south,1.10,
+s04,trt,south,2.90,ND
+s05,ctrl,north,1.45,
+s06,trt,north,2.20,
+s07,ctrl,south,1.30,
+s08,trt,south,3.10,
+s09,ctrl,north,1.15,
+s10,trt,north,2.75,ND

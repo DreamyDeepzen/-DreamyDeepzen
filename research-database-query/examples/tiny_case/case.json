@@ -1,0 +1,25 @@
+﻿{
+  "case_id": "db-demo-synthetic",
+  "notice": "SYNTHETIC DEMO. Not an official case; values are invented.",
+  "question": "Do the two arms differ in mean value, and how many samples per site?",
+  "dictionary": {
+    "dictionary": {
+      "value": {"unit": "mg/L", "desc": "measured concentration"},
+      "arm": {"desc": "treatment arm: ctrl or trt"},
+      "site": {"desc": "sampling site"}
+    }
+  },
+  "sql": [
+    "SELECT arm, COUNT(*) AS n, ROUND(AVG(value), 3) AS mean_value FROM samples GROUP BY arm",
+    "SELECT site, COUNT(*) AS n FROM samples GROUP BY site ORDER BY site"
+  ],
+  "output_contract": {
+    "case_id": "identifier",
+    "status": "complete | partial | blocked",
+    "schema": "tables and columns",
+    "dictionary": "field meanings",
+    "queries": "executed SQL",
+    "results": "result sets",
+    "quality": "data quality findings"
+  }
+}

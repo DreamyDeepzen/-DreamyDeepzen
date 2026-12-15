@@ -1,0 +1,38 @@
+{
+  "schema": "research-database-query/rules@1",
+  "version": "1.0.0",
+  "policy": {
+    "access": "read-only: PRAGMA query_only=ON; SELECT and PRAGMA only",
+    "one_database": "all *.db/*.sqlite tables and CSV/TSV tables live in one in-memory SQLite db",
+    "export_row_cap": 50000,
+    "identifier_quoting": "always quote identifiers; one statement per --sql",
+    "join_grain": "check ON a.x = b.y key uniqueness on both sides; non-unique -> fan-out warning",
+    "null_policy": "NULL is not 0; AVG skips NULL; report null counts",
+    "label_coding": "integer-coded labels (class=1/2/3) are categories, never measures",
+    "failed_query": "record error + diagnosis; never replace with a guessed number"
+  },
+  "diagnosis": {
+    "unknown_table": "difflib nearest names among loaded tables",
+    "unknown_column": "difflib nearest table-qualified columns",
+    "ambiguous_column": "list every table that owns the name",
+    "write_blocked": "explain read-only"
+  },
+  "contract_aliases": {
+    "case_id": ["case_id", "caseid", "case", "id"],
+    "status": ["status", "run_status"],
+    "schema": ["schema", "tables", "table_list", "table_schema", "schema_card", "结构", "数据库结构"],
+    "results": ["results", "result_sets", "query_results", "data", "rows", "结果"],
+    "queries": ["queries", "sql", "statements", "sql_queries", "query", "查询"],
+    "dictionary": ["dictionary", "data_dictionary", "fields", "field_dictionary", "column_meanings", "字典", "字段说明"],
+    "diagnostics": ["diagnostics", "errors", "query_errors", "failures", "异常"],
+    "join_checks": ["join_checks", "joins", "fanout_checks", "跨表"],
+    "quality": ["quality", "data_quality", "quality_checks", "质量"],
+    "charts": ["charts", "figures", "visualizations", "图表"],
+    "chart_choices": ["chart_choices", "chart_selection", "图表选择"],
+    "summary": ["summary", "overview", "摘要"],
+    "provenance": ["provenance", "sources", "inputs", "data_sources", "来源"],
+    "uncertainty": ["uncertainty", "limitations", "caveats", "unknowns", "不确定性"],
+    "artifacts": ["artifacts", "outputs", "files", "deliverables"],
+    "code": ["code", "script", "scripts", "reproduce"]
+  }
+}
