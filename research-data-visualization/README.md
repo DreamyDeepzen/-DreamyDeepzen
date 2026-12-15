@@ -1,4 +1,4 @@
-﻿# research-data-visualization
+# research-data-visualization
 
 A figure skill for agent harnesses: choose the chart from the data shape,
 annotate it, export it at a usable size, and keep the numbers behind the marks

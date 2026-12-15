@@ -1,4 +1,4 @@
-﻿sample_id,arm,value,batch,time
+sample_id,arm,value,batch,time
 s01,control,11.2,B1,2024-01-03
 s02,control,12.4,B1,2024-01-04
 s03,control,10.9,B2,2024-01-05

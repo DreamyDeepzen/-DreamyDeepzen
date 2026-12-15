@@ -1,4 +1,4 @@
-﻿{
+{
   "case_id": "db-demo-synthetic",
   "notice": "SYNTHETIC DEMO. Not an official case; values are invented.",
   "question": "Do the two arms differ in mean value, and how many samples per site?",

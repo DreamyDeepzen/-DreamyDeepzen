@@ -1,4 +1,4 @@
-﻿sample_id,arm,site,value,note
+sample_id,arm,site,value,note
 s01,ctrl,north,1.20,
 s02,trt,north,2.40,
 s03,ctrl,south,1.10,

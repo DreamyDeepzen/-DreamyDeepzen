@@ -1,4 +1,4 @@
-﻿# research-database-query
+# research-database-query
 
 A read-only database query skill for agent harnesses: schema card, field
 dictionary, auditable SQL execution, error diagnosis, and a JOIN fan-out check.

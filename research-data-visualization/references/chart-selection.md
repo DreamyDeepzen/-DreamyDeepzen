@@ -1,4 +1,4 @@
-﻿# Chart selection, encoding and export specs
+# Chart selection, encoding and export specs
 
 ## Choose the chart from the data shape (and the question)
 

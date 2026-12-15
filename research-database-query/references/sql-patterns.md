@@ -1,4 +1,4 @@
-﻿# SQL patterns that survive review
+# SQL patterns that survive review
 
 ## Grain first
 
