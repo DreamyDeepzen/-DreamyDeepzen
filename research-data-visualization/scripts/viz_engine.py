@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
 import charts as CH  # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 SCHEMA = "research-data-visualization/1"
 MAX_LEVELS = 12
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
@@ -402,6 +402,17 @@ def infer_design(header, types, design):
     return group, outcomes
 
 
+def honor_chart_request(design, chart, reason, rejected):
+    """Respect an explicit chart request when the data shape supports it."""
+    req = str((design or {}).get("chart") or "").strip().lower()
+    if req in ("bar", "bar_mean_ci", "bar_ci", "mean_bar", "柱状图", "条形图"):
+        return ("bar_mean_ci",
+                "explicitly requested: bars of group means with 95% CI; " + reason, rejected)
+    if req in ("box", "boxplot", "box_plot", "箱线图"):
+        return ("box", "explicitly requested: box plot; " + reason, rejected)
+    return chart, reason, rejected
+
+
 def choose_chart(objective, has_group, n_levels, has_time, xkind, ykind):
     """Return (chart, reason, alternatives_rejected)."""
     q = (objective or "").lower()
@@ -704,6 +715,7 @@ def build_figures(tables, design, dictionary, output_dir, warnings):
             buckets = group_values(rows, group, y)
             chart, reason, rejected = choose_chart(objective, True, len(buckets), False,
                                                    "categorical", "numeric")
+            chart, reason, rejected = honor_chart_request(design, chart, reason, rejected)
             if chart == "bar_mean_ci":
                 mpl_bar_ci(ax, buckets, palette_for(max(2, len(buckets))))
                 ax.set_ylabel("%s%s" % (y, " (%s)" % guess_unit(y, dictionary) if guess_unit(y, dictionary) else ""))
@@ -906,6 +918,7 @@ def build_figures_svg(tables, design, dictionary, output_dir, warnings):
             buckets = group_values(rows, group, y)
             chart, reason, rejected = choose_chart(objective, True, len(buckets), False,
                                                    "categorical", "numeric")
+            chart, reason, rejected = honor_chart_request(design, chart, reason, rejected)
             stem = "fig1_%s_%s.svg" % (safe(y), "bar" if chart == "bar_mean_ci" else "box")
             path = os.path.join(fig_dir, stem)
             if chart == "bar_mean_ci":

@@ -159,3 +159,8 @@ examples/demo-run.sh      确定性校验
 2. 运行摘要输出 `contract_unresolved`，`SKILL.md` 要求先补齐未解析字段再作答；数据确实无法回答的字段才写入 `uncertainty`。
 3. `result.json` 新增 `answers`（每条比较一条可直接引用的结论）和 `summary_text`（合并后的摘要），便于契约字段直接取用。
 4. 版本号 1.2.0；原有自检、报告、结果表与 1.1 行为不变。
+
+## 八、v1.3 增补（相关分析的多重比较）
+
+- 相关性扫描会一次检验大量数值变量对；现在对全部 Pearson / Spearman p 值额外给出 **Holm 校正 p（`p_holm`）**，并在报告与 `correlations.json` 中说明这是一个多重比较族。原始 p 保留可查，结论以校正后 p 为准的一个依据也已记录。
+- 版本号 1.3.0；统计检验与结果结构兼容。

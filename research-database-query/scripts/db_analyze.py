@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import charts as CH  # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 SCHEMA = "research-database-query/1"
 MAX_ROWS_EXPORT = 50000
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
@@ -202,12 +202,13 @@ def infer_sql_type(values):
 class Source:
     """One table in the in-memory database plus where it came from."""
 
-    def __init__(self, name, columns, rows, origin, declared_types=None):
+    def __init__(self, name, columns, rows, origin, declared_types=None, pk=None):
         self.name = name
         self.columns = columns
         self.rows = rows
         self.origin = origin
         self.declared_types = declared_types or {}
+        self.pk = pk or []
 
 
 def build_db(info):
@@ -234,23 +235,26 @@ def build_db(info):
                 src = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
                 src.text_factory = lambda b: b.decode("utf-8", "replace")
                 cur = src.cursor()
-                cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-                for (t,) in cur.fetchall():
+                cur.execute("SELECT type, name FROM sqlite_master WHERE type IN ('table','view') "
+                            "AND name NOT LIKE 'sqlite_%' ORDER BY type, name")
+                for kind, t in cur.fetchall():
                     c2 = src.cursor()
                     c2.execute("SELECT * FROM %s" % qident(t))
                     cols = [d[0] for d in c2.description]
                     rows = [list(r) for r in c2.fetchall()]
-                    types = {}
+                    types, pk = {}, []
                     try:
                         c3 = src.cursor()
                         c3.execute("PRAGMA table_info(%s)" % qident(t))
-                        types = {r[1]: r[2] for r in c3.fetchall()}
-                        pk = [r[1] for r in c3.fetchall() if r[5]]
+                        info_rows = c3.fetchall()
+                        types = {r[1]: r[2] for r in info_rows}
+                        pk = [r[1] for r in info_rows if r[5]]
                     except Exception:
-                        pk = []
+                        pass
                     tn = unique_table(t)
-                    sources.append(Source(tn, cols, rows, {"file": rel, "table": t, "kind": "sqlite"},
-                                          types))
+                    sources.append(Source(tn, cols, rows,
+                                          {"file": rel, "table": t, "kind": "sqlite-" + kind},
+                                          types, pk))
                 src.close()
             elif ext in (".csv", ".tsv", ".psv"):
                 cols, rows = read_csv_rows(path)
@@ -300,12 +304,13 @@ def schema_card(con, sources):
                          "n_null": total - nonnull, "n_distinct": distinct,
                          "null_rate": round((total - nonnull) / total, 6) if total else None,
                          "min": mn, "max": mx})
-        pk, fks, indexes = [], [], []
-        try:
-            cur.execute("PRAGMA table_info(%s)" % qident(s.name))
-            pk = [r[1] for r in cur.fetchall() if r[5]]
-        except Exception:
-            pass
+        pk, fks, indexes = list(getattr(s, "pk", []) or []), [], []
+        if not pk:
+            try:
+                cur.execute("PRAGMA table_info(%s)" % qident(s.name))
+                pk = [r[1] for r in cur.fetchall() if r[5]]
+            except Exception:
+                pass
         # a column ending in _id / id is a join candidate, not a proven foreign key
         for c in s.columns:
             if re.search(r"(^|_)(id|key|code)$", str(c).lower()):

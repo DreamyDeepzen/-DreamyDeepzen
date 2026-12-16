@@ -62,7 +62,7 @@ re-run before answering.
 
 | source | used for |
 |---|---|
-| `case.json` | question, design (`group`, `outcome`, optional `chart`), dictionary (units), `output_contract` |
+| `case.json` | question, design (`group`, `outcome`, optional `chart` request — honored when the data shape supports it), dictionary (units), `output_contract` |
 | `task.md` | the written question (objective words choose bar-vs-box) |
 | `*.csv .tsv .psv` | tables: encoding + delimiter sniffed |
 | `*.xlsx .xlsm` | every sheet (zip/xml reader, no pandas) |

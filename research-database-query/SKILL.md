@@ -71,7 +71,7 @@ summaries, low-cardinality breakdowns), then writes them as query results.
 |---|---|
 | `case.json` | question, `sql` / `query` / `queries`, data dictionary, `output_contract` |
 | `task.md` | the written question |
-| `*.db .sqlite .sqlite3` | every non-system table (declared types, primary keys kept) |
+| `*.db .sqlite .sqlite3` | every non-system table **and view** (declared types and primary keys kept) |
 | `*.csv .tsv .psv` | imported into the same in-memory database as tables (type inferred) |
 
 All tables from all files go into **one** read-only in-memory SQLite database, so

@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
 import charts as CH  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SCHEMA = "statistical-analysis/1"
 ALPHA = 0.05
 POLICY = {
@@ -882,6 +882,20 @@ def correlation_scan(rows, header, types):
             out.append({"x": nums[i], "y": nums[j], "n": len(pairs),
                         "pearson": p, "spearman": sp,
                         "ci95_pearson": S.fisher_z_interval(p["r"], p["n"]) if p and p["r"] is not None else None})
+    # Scanning every numeric pair is a multiple-testing family: report raw p
+    # but also Holm-adjusted p so a "significant" correlation is not an artifact
+    # of testing dozens of pairs.
+    if out:
+        for key in ("pearson", "spearman"):
+            ps = [(c.get(key) or {}).get("p") for c in out]
+            adj = S.holm([p if p is not None else 1.0 for p in ps])
+            for c, raw, a in zip(out, ps, adj):
+                if c.get(key) is not None:
+                    c[key]["p_holm"] = a
+        for c in out:
+            c["multiple_comparisons"] = {"method": "Holm",
+                                         "family_size": len(out),
+                                         "applies_to": "all numeric variable pairs scanned"}
     return out
 
 
@@ -1504,10 +1518,15 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
                 fmt(d.get("median")), fmt(d.get("q1")), fmt(d.get("q3")), fmt(d.get("min")), fmt(d.get("max"))))
         L.append("")
     L.append("## 5. Correlations\n")
+    if all_corr:
+        L.append("All numeric pairs were scanned; Holm adjustment is applied across the "
+                 "%d pairs reported in this family (raw p and p_holm are both shown).\n" % len(all_corr))
     for c in all_corr:
-        L.append("- %s ~ %s: Pearson r = %s (%s), Spearman rho = %s" % (
+        L.append("- %s ~ %s: Pearson r = %s (%s; Holm p = %s), Spearman rho = %s (Holm p = %s)" % (
             c["x"], c["y"], fmt((c.get("pearson") or {}).get("r"), 3), p_text((c.get("pearson") or {}).get("p")),
-            fmt((c.get("spearman") or {}).get("r"), 3)))
+            p_text((c.get("pearson") or {}).get("p_holm")),
+            fmt((c.get("spearman") or {}).get("r"), 3),
+            p_text((c.get("spearman") or {}).get("p_holm"))))
     L.append("")
     L.append("## 5b. Regression\n")
     for c in all_reg:

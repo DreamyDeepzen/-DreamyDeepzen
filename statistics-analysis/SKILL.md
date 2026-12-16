@@ -83,7 +83,7 @@ A unique-id column is never a grouping variable (sample ids are labels).
 | two independent groups | Welch t | Student t, Mann-Whitney U, Cohen's d, Hedges' g, bootstrap CI for d |
 | three or more groups | one-way ANOVA | Kruskal-Wallis, eta²/omega², pairwise post-hoc (Holm) |
 | paired before/after | paired t | Wilcoxon signed-rank, Cohen's dz |
-| association of two numbers | Pearson r + Fisher-z CI | Spearman rho |
+| association of two numbers | Pearson r + Fisher-z CI | Spearman rho; Holm-adjusted p across all scanned pairs |
 | association of two categories | chi-square | Fisher exact for 2×2; warning when min expected < 5 |
 | outcome ~ predictors | OLS with t-tests, R², adj R², F | only when the case asks for it |
 

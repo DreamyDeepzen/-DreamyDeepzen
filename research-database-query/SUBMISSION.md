@@ -105,5 +105,6 @@ examples/demo-run.sh          运行 + 确定性校验
 2. **结果即答案**：`result.json` 新增 `answers`（每个成功查询一条可直接引用的答案），`report.md` 新增 Findings 章节，展示实际结果表而不只是 SQL 与行数。
 3. **空查询兜底**：`case.json` 没有 SQL 且调用方未传 `--sql` 时，自动 profile 每张表（行数、数值摘要、低基数分组），不再产出空结果集。
 4. **无额外依赖**：纯标准库 SQLite；只读；输入哈希、结果 CSV、自检与执行日志保持不变。
+5. **SQLite 表与视图**：现在同时读取库中的表与视图，并保留声明类型和主键（此前视图被跳过、主键读取为空）。
 
 自查对照：实际效果 40（`answers`/`results`/`_contract`/Findings）· 使用增益 25（schema 先行、字典接地、fan-out 拦截、契约闭环，`stress_test.py` 可复跑）· 创新 15（别名解析的连接粒度检查、错误诊断、契约回填）· 可靠体验 10（只读、退出码、异常诊断）· 生态 10（references/examples/规则配置）。
