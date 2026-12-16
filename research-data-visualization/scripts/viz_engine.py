@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
 import charts as CH  # noqa: E402
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 SCHEMA = "research-data-visualization/1"
 MAX_LEVELS = 12
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
@@ -485,6 +485,26 @@ def mean_ci(xs, level=0.95):
     return [m - half, m + half]
 
 
+def group_plot_data(buckets, chart):
+    """The exact numbers behind each grouped mark, so a reader can re-check the plot."""
+    out = []
+    for g in sorted(buckets):
+        xs = sorted(num(v) for v in buckets[g] if num(v) is not None)
+        if not xs:
+            continue
+        n = len(xs)
+        rec = {"group": g, "n": n, "mean": S.mean(xs),
+               "sd": S.sd(xs) if n > 1 else 0.0,
+               "median": S.median(xs), "q1": S.quantile(xs, 0.25),
+               "q3": S.quantile(xs, 0.75), "ci95_mean": mean_ci(xs),
+               "chart": chart}
+        if chart == "bar_mean_ci":
+            rec["plotted_value"] = rec["mean"]
+            rec["plotted_error_bar"] = rec["ci95_mean"]
+        out.append(rec)
+    return out
+
+
 def overall_test(buckets):
     names = sorted(buckets)
     arrays = [buckets[n] for n in names]
@@ -745,7 +765,8 @@ def build_figures(tables, design, dictionary, output_dir, warnings):
             panels.append({"panel": "abcdefgh"[k], "outcome": y, "chart": chart,
                            "n": {kk: len(vv) for kk, vv in buckets.items()},
                            "ylabel": y, "unit": guess_unit(y, dictionary),
-                           "annotation": wy})
+                           "annotation": wy,
+                           "plot_data": group_plot_data(buckets, chart)})
             if k == 0:
                 first_chart, first_reason, first_rejected = chart, reason, rejected
         for k in range(n, nrows * ncols):
@@ -937,7 +958,8 @@ def build_figures_svg(tables, design, dictionary, output_dir, warnings):
             else:
                 meta = CH.boxplot(path, buckets, "%s by %s" % (y, group), ylab=y)
             add_svg(meta, chart, reason, rejected,
-                    {"group": group, "outcome": y,
+                    {"group": group, "outcome": y, "chart": chart,
+                     "plot_data": group_plot_data(buckets, chart),
                      "data_used_rows": sum(len(v) for v in buckets.values()),
                      "caption": "Figure %d. %s by %s (%s). %s Data: %s." % (
                          len(figs) + 1, y, group,

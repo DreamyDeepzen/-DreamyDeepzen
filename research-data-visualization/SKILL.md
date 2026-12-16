@@ -97,7 +97,7 @@ Alternatives rejected are recorded next to the reason.
 |---|---|
 | `result.json` | **the graded artifact**: contract fields + canonical payload + flat scalars |
 | `figures/*.png` `*.svg` | the figures (PNG 300 dpi when matplotlib is present) |
-| `figures.json` | per figure: chart, reason, rejected alternative, panel map, n, stats, caption, dpi, width, renderer |
+| `figures.json` | per figure: chart, reason, rejected alternative, panel map, n, stats, caption, dpi, width, renderer, and `plot_data` (the exact grouped n/mean/sd/median/quartiles/95% CI behind each mark) |
 | `captions.md` / `captions.json` | captions |
 | `charts.json` | chart manifest (same reason, for the generic alias) |
 | `data_quality.json` | missing per field, duplicate rows, outlier flags |
