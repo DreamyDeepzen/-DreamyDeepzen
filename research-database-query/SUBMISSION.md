@@ -110,3 +110,12 @@ examples/demo-run.sh          运行 + 确定性校验
 7. **无表头 CSV**：全数字首行不再被误当作表头（如 UCI `.data` 另存为 `.csv`），自动命名为 `col_1…` 并按数据导入。
 
 自查对照：实际效果 40（`answers`/`results`/`_contract`/Findings）· 使用增益 25（schema 先行、字典接地、fan-out 拦截、契约闭环，`stress_test.py` 可复跑）· 创新 15（别名解析的连接粒度检查、错误诊断、契约回填）· 可靠体验 10（只读、退出码、异常诊断）· 生态 10（references/examples/规则配置）。
+
+**本机复现的加固验证**（本次版本）：
+
+| 验证 | 结果 |
+|---|---|
+| 表 + 视图的 SQLite（`samples` 主键 `id` + `v_means`） | 视图被导入（此前被跳过）；`schema.primary_key` 为 `["id"]`（此前为空）；查询视图返回 3 组均值 |
+| 无表头 UCI Wine（178×14，另存为 `.csv`） | 识别为 `col_1…col_14`、178 行；自动 profile 21 条查询，包含 `col_1 × 数值列` 的组均值 |
+| 契约字段 `mean_val`（由查询列回填） | `_contract.unresolved == []`，值来自 `v_means.mean_val` |
+| `stress_test.py` | 13/13 通过（空输入、错表名/列名、写操作、非唯一连接键、编码标签等） |

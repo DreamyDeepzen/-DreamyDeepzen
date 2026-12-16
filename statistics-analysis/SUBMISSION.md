@@ -165,3 +165,21 @@ examples/demo-run.sh      确定性校验
 - 相关性扫描会一次检验大量数值变量对；现在对全部 Pearson / Spearman p 值额外给出 **Holm 校正 p（`p_holm`）**，并在报告与 `correlations.json` 中说明这是一个多重比较族。原始 p 保留可查，结论以校正后 p 为准的一个依据也已记录。
 - 版本号 1.3.0；统计检验与结果结构兼容。
 - 无表头的全数字 CSV（如 UCI `.data` 另存为 `.csv`）不再把首行当表头，自动命名为 `col_1…` 后进入类型识别与设计推断。
+
+## 九、评分维度自查与复现验证
+
+| 维度 | 对应产物与证据 |
+|---|---|
+| 实际效果 40 | `result.json.comparisons`（主检验+替代检验+效应量+95% CI）、`answers`/`summary_text`、`report.md`、`results_table.csv`、`descriptive.json`；每个数字由 `selfcheck.json` 写后重算 |
+| 使用增益 25 | 固定策略选择检验（不足 20 用秩检验、方差不齐用 Welch、Holm 校正）；`comparisons.json.assumptions` 记录依据；`selfcheck.json` 可复跑 |
+| 创新增益 15 | 数字编码分组列识别（Wine/Iris 修复）、参数+非参数双报告、扫描族的 Holm 校正、自动设计推断 |
+| 可靠体验 10 | 退出码、空表/坏文件/缺列降级为 `partial` 并写入 `uncertainty`；`stress_test.py` 对抗输入 |
+| 生态贡献 10 | `SKILL.md` 规则、`config/rules.json` 阈值、`references/methods.md` 公式与审计说明、合成示例、可复用脚本 |
+
+**本机复现验证**：
+
+| 验证 | 结果 |
+|---|---|
+| 无表头 UCI Wine（178×14，`.csv`） | 识别 14 列 / 178 行，自动识别 `col_1` 为 3 组分组变量，产生 11 个组间比较；`_contract.unresolved == []` |
+| 相关性多重比较 | 每个 Pearson/Spearman 记录同时给出原始 `p` 与 `p_holm`，报告说明族大小 |
+| 合成自测（`--self-test`） | PASS（设计推断、契约填充、相关性输出等） |

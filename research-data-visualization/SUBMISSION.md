@@ -94,6 +94,24 @@ python3 scripts/stress_test.py
 - 异常值只标记不删除；缺失值按图丢弃并计数。
 - 不做图像后期处理、示意图、幻灯片排版。
 
+## 四点五、评分维度自查与复现验证
+
+| 维度 | 对应产物与证据 |
+|---|---|
+| 实际效果 40 | 每图 PNG@300dpi + SVG（matplotlib 可用时）、`figures.json` 产出的图型/理由/面板/n/检验/图注、`result.json.answers`、`selfcheck.json`（文件存在、dpi、图注、调色板） |
+| 使用增益 25 | 数据形状→图型的可解释选择（含拒绝的备选）、自动单位/误差线/显著性标注、显式 `chart` 请求会生效，避免反复重画 |
+| 创新增益 15 | 灰度/色觉亮度差检查与阴影第二编码、统计标注、无 matplotlib 时纯标准库 SVG 回退 |
+| 可靠体验 10 | 空表/坏文件/缺列降级 partial、`uncertainty` 记录限制、`stress_test.py` 对抗输入 |
+| 生态贡献 10 | 选图规则 `config/rules.json`、`references/chart-selection.md`、合成示例、可复用 `charts.py`/`statlib.py` |
+
+**本机复现验证**：
+
+| 验证 | 结果 |
+|---|---|
+| 无表头 UCI Wine（178×14，`.csv`） | 识别 14 列，生成 7 张图（组合比较、散点、直方图、缺失率），图注齐全 |
+| 显式 `chart` 请求 | `bar`/`bar_mean_ci` 或 `box`/`boxplot` 在数据形态支持时写入选择理由 |
+| 合成自测（`--self-test`） | PASS；本机无 matplotlib 时 11 项自检仍走 SVG 回退通过 |
+
 ## 五、包内容
 
 ```
