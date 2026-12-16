@@ -184,11 +184,20 @@ def read_delimited(path, rel):
         return {"name": os.path.basename(path), "rel": rel, "header": [], "rows": [],
                 "encoding": enc, "delimiter": delim, "empty": True}
     width = max(len(r) for r in rows)
-    header = [(c or "").strip() or "col_%d" % i for i, c in enumerate(rows[0])]
-    header += ["col_%d" % i for i in range(len(header), width)]
+    # Headerless numeric files (e.g. UCI .data): if every non-empty cell of the
+    # first row is numeric, keep it as data and invent column names.
+    headerless = (len(rows) > 1 and all(num(c) is not None for c in rows[0]
+                                        if str(c).strip() != ""))
+    if headerless:
+        header = ["col_%d" % (i + 1) for i in range(width)]
+        data_rows = rows
+    else:
+        header = [(c or "").strip() or "col_%d" % i for i, c in enumerate(rows[0])]
+        header += ["col_%d" % i for i in range(len(header), width)]
+        data_rows = rows[1:]
     header = dedupe(header)
     body = []
-    for r in rows[1:]:
+    for r in data_rows:
         r = list(r) + [""] * (width - len(r))
         body.append({header[i]: r[i] for i in range(width)})
     return {"name": os.path.splitext(os.path.basename(path))[0], "rel": rel, "header": header,

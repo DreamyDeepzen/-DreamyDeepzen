@@ -115,3 +115,4 @@ examples/demo-run.sh         运行 + 确定性校验
 3. `result.json` 新增 `answers`（每张图对应图注的一条答案）和 `summary_text`（图注合并摘要）。
 4. 版本号 1.1.0；原有自检、图注、导出与 1.0 行为不变。
 5. `case.json` 显式指定的 `chart`（柱状图/箱线图）在数据形态允许时会被采用，理由中记录“explicitly requested”（此前虽读取但未生效）。
+6. 无表头的全数字 CSV（如 UCI `.data` 另存为 `.csv`）不再把首行当表头，自动命名为 `col_1…`。

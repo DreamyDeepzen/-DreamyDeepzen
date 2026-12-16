@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import charts as CH  # noqa: E402
 
-VERSION = "1.1.1"
+VERSION = "1.1.3"
 SCHEMA = "research-database-query/1"
 MAX_ROWS_EXPORT = 50000
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
@@ -178,10 +178,19 @@ def read_csv_rows(path):
     rows = [r for r in rdr if any((c or "").strip() for c in r)]
     if not rows:
         return [], []
-    header = [(c or "").strip() or "col_%d" % i for i, c in enumerate(rows[0])]
+    # Headerless numeric files (e.g. UCI .data saved as .csv): if every cell in
+    # the first row parses as a number, treat it as data rather than a header.
+    headerless = (len(rows) > 1 and all(num(c) is not None for c in rows[0]
+                                        if str(c).strip() != ""))
+    if headerless:
+        header = ["col_%d" % (i + 1) for i in range(len(rows[0]))]
+        data_rows = rows
+    else:
+        header = [(c or "").strip() or "col_%d" % i for i, c in enumerate(rows[0])]
+        data_rows = rows[1:]
     width = len(header)
     body = []
-    for r in rows[1:]:
+    for r in data_rows:
         r = list(r) + [""] * (width - len(r))
         body.append(r[:width])
     return header, body
@@ -776,12 +785,14 @@ def main(argv=None):
                  for t in schema}
         for s in sources:
             queries.append("SELECT COUNT(*) AS n_rows FROM %s" % qident(s.name))
+            nds = {}
             for c in s.columns[:30]:
                 try:
                     cur.execute("SELECT COUNT(DISTINCT %s) FROM %s" % (qident(c), qident(s.name)))
                     nd = cur.fetchone()[0]
                 except Exception:
                     continue
+                nds[c] = nd
                 if typed.get(s.name, {}).get(c) in ("INTEGER", "REAL"):
                     queries.append(
                         "SELECT COUNT(%s) AS n, COUNT(*) - COUNT(%s) AS n_null, "
@@ -790,6 +801,22 @@ def main(argv=None):
                 if 2 <= nd <= 12:
                     queries.append("SELECT %s, COUNT(*) AS n FROM %s GROUP BY %s ORDER BY n DESC" % (
                         qident(c), qident(s.name), qident(c)))
+            # grouped numeric summaries for low-cardinality group-like columns:
+            # the common "mean X by group" question is answered even when no SQL
+            # was supplied, and the aliases carry the measure name for contracts.
+            num_cols = [c for c in s.columns[:12]
+                        if typed.get(s.name, {}).get(c) in ("INTEGER", "REAL")]
+            grp_cols = [c for c in s.columns[:8] if 2 <= nds.get(c, 0) <= 6]
+            for gc in grp_cols[:2]:
+                for nc in num_cols[:6]:
+                    if gc == nc:
+                        continue
+                    queries.append(
+                        "SELECT %s AS %s, COUNT(%s) AS n, ROUND(AVG(%s), 6) AS mean_%s "
+                        "FROM %s GROUP BY %s ORDER BY %s" % (
+                            qident(gc), qident(gc), qident(nc), qident(nc),
+                            re.sub(r"[^0-9A-Za-z_]+", "_", str(nc)), qident(s.name),
+                            qident(gc), qident(gc)))
 
     results = []
     for i, sql in enumerate(queries):

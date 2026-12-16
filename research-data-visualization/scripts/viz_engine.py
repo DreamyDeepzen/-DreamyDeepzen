@@ -189,10 +189,19 @@ def read_delimited(path, rel):
     if not rows:
         return {"name": os.path.splitext(os.path.basename(path))[0], "rel": rel,
                 "header": [], "rows": []}
-    header = [(c or "").strip() or "col_%d" % i for i, c in enumerate(rows[0])]
-    width = len(header)
+    # Headerless numeric files (e.g. UCI .data): all-numeric first row is data.
+    headerless = (len(rows) > 1 and all(num(c) is not None for c in rows[0]
+                                        if str(c).strip() != ""))
+    if headerless:
+        width = max(len(r) for r in rows)
+        header = ["col_%d" % (i + 1) for i in range(width)]
+        data_rows = rows
+    else:
+        header = [(c or "").strip() or "col_%d" % i for i, c in enumerate(rows[0])]
+        width = len(header)
+        data_rows = rows[1:]
     body = []
-    for r in rows[1:]:
+    for r in data_rows:
         r = list(r) + [""] * (width - len(r))
         body.append({header[i]: r[i] for i in range(width)})
     return {"name": os.path.splitext(os.path.basename(path))[0], "rel": rel,
