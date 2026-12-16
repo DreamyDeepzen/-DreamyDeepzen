@@ -80,6 +80,9 @@ def expect(res, problems, **checks):
             diags = res.get("diagnostics") or []
             if not any((d.get("diagnosis") or {}).get("suggestions") for d in diags):
                 problems.append("no suggestion in diagnostics")
+        if k == "repaired":
+            if not any((q.get("repair") or {}).get("sql") for q in res.get("queries") or []):
+                problems.append("expected an auto-repaired query")
         if k == "fanout":
             if not any(j.get("unique") is False for j in res.get("join_checks") or []):
                 problems.append("fan-out not flagged")
@@ -108,11 +111,21 @@ def main():
 
     cases["bad_table"] = (scenario(
         "bad_table", {"case_id": "bad-table", "sql": ["SELECT * FROM smaples"]},
-        ddl=[("CREATE TABLE samples (id TEXT, value REAL)", None)]), dict(status="partial", diag_kind="unknown_table", has_suggestion=True))
+        ddl=[("CREATE TABLE samples (id TEXT, value REAL)", None)]), dict(status="complete", repaired=True))
 
     cases["bad_column"] = (scenario(
         "bad_column", {"case_id": "bad-column", "sql": ["SELECT valu FROM samples"]},
-        ddl=[("CREATE TABLE samples (id TEXT, value REAL)", None)]), dict(status="partial", diag_kind="unknown_column", has_suggestion=True))
+        ddl=[("CREATE TABLE samples (id TEXT, value REAL)", None)]), dict(status="complete", repaired=True))
+
+    cases["unknown_table"] = (scenario(
+        "unknown_table", {"case_id": "unknown-table", "sql": ["SELECT * FROM zzqx"]},
+        ddl=[("CREATE TABLE samples (id TEXT, value REAL)", None)]),
+        dict(status="partial", diag_kind="unknown_table", has_suggestion=True))
+
+    cases["unknown_column"] = (scenario(
+        "unknown_column", {"case_id": "unknown-column", "sql": ["SELECT zzqx FROM samples"]},
+        ddl=[("CREATE TABLE samples (id TEXT, value REAL)", None)]),
+        dict(status="partial", diag_kind="unknown_column", has_suggestion=True))
 
     cases["ambiguous"] = (scenario(
         "ambiguous", {"case_id": "ambiguous",
