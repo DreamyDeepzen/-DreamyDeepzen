@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import charts as CH  # noqa: E402
 
-VERSION = "1.1.3"
+VERSION = "1.2.0"
 SCHEMA = "research-database-query/1"
 MAX_ROWS_EXPORT = 50000
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
@@ -483,6 +483,67 @@ def join_checks(con, sql, result_rows):
     return checks
 
 
+def _replace_identifier(sql, old, new):
+    return re.sub(r"(?<![A-Za-z0-9_])" + re.escape(old) + r"(?![A-Za-z0-9_])", new, sql)
+
+
+def attempt_repair(con, sql, diag):
+    """Return a conservative repaired SELECT after an identifier error, or None.
+
+    Only identifier-level mistakes are repaired (unknown table/column, ambiguous
+    column). The original error, the attempted SQL and the chosen replacement are
+    kept on the query record, so a repair is auditable evidence, not a silent fix.
+    """
+    if not diag or diag.get("kind") not in ("unknown_table", "unknown_column", "ambiguous_column"):
+        return None
+    if re.search(r"\b(insert|update|delete|drop|alter|create|attach|detach|pragma|replace)\b", sql, re.I):
+        return None
+    msg = str(diag.get("error") or "")
+    tables = all_table_columns(con)
+    cands = []  # (old_identifier, replacement_sql, note)
+    if diag["kind"] == "unknown_table":
+        m = re.search(r"no such table: ([^\s]+)", msg, re.I)
+        if not m:
+            return None
+        old = m.group(1).strip('`"[]')
+        for t in difflib.get_close_matches(old, list(tables), n=3, cutoff=0.4):
+            cands.append((old, t, "table %r -> %r" % (old, t)))
+    elif diag["kind"] == "unknown_column":
+        m = re.search(r"no such column: ([^\s]+)", msg, re.I)
+        if not m:
+            return None
+        old = m.group(1).split(".")[-1].strip('`"[]')
+        allcols = sorted({c for cols in tables.values() for c in cols})
+        for c in difflib.get_close_matches(old, allcols, n=3, cutoff=0.5):
+            owners = [t for t, cols in tables.items() if c in cols]
+            for t in owners[:2]:
+                cands.append((old, "%s.%s" % (t, c), "column %r -> %s.%s" % (old, t, c)))
+                cands.append((old, c, "column %r -> %r" % (old, c)))
+    else:  # ambiguous_column
+        m = re.search(r"ambiguous column name: ([^\s]+)", msg, re.I)
+        if not m:
+            return None
+        old = m.group(1).split(".")[-1].strip('`"[]')
+        for t, cols in tables.items():
+            if old in cols:
+                cands.append((old, "%s.%s" % (t, old), "qualify ambiguous column %r as %s.%s" % (old, t, old)))
+    seen = set()
+    for old, new, note in cands[:6]:
+        trial = _replace_identifier(sql, old, new)
+        if trial == sql or trial in seen:
+            continue
+        seen.add(trial)
+        try:
+            cur = con.cursor()
+            cur.execute(trial)
+            cols = [d[0] for d in (cur.description or [])]
+            cur.fetchall()
+            return {"sql": trial, "note": note, "original_sql": sql}
+        except Exception:
+            continue
+    return None
+
+
 def run_query(con, sql, sources, idx):
     t0 = time.time()
     rec = {"index": idx, "sql": sql, "ok": False, "columns": [], "rows": [], "n_rows": 0,
@@ -502,6 +563,23 @@ def run_query(con, sql, sources, idx):
     except Exception as exc:
         rec["error"] = str(exc)
         rec["diagnosis"] = diagnose(con, sql, exc)
+        rep = attempt_repair(con, sql, rec["diagnosis"])
+        if rep:
+            try:
+                cur = con.cursor()
+                cur.execute(rep["sql"])
+                cols = [d[0] for d in (cur.description or [])]
+                rows = [list(r) for r in cur.fetchall()]
+                rec.update({"ok": True, "sql_ran": rep["sql"], "columns": cols,
+                            "n_rows": len(rows), "rows": rows[:MAX_ROWS_EXPORT],
+                            "truncated": len(rows) > MAX_ROWS_EXPORT,
+                            "repair": rep, "original_error": rec["error"]})
+                rec["join_checks"] = join_checks(con, rep["sql"], len(rows))
+                rec["diagnosis_original"] = rec.pop("diagnosis")
+                rec["error"] = None
+                rec["diagnosis"] = None
+            except Exception:
+                rec["repair_attempt"] = dict(rep, succeeded=False)
     rec["elapsed_ms"] = round((time.time() - t0) * 1000, 2)
     return rec
 
@@ -718,8 +796,11 @@ def findings_from_results(results):
             continue
         cols = r.get("columns") or []
         rows = r.get("preview") or []
-        entry = {"query_index": r["index"], "sql": r["sql"], "columns": cols,
+        entry = {"query_index": r["index"], "sql": r.get("sql_ran") or r["sql"], "columns": cols,
                  "n_rows": r.get("n_rows")}
+        if r.get("repair"):
+            entry["repaired"] = True
+            entry["original_sql"] = r["sql"]
         if len(rows) == 1 and len(cols) == 1:
             entry["answer"] = rows[0][0]
         elif len(rows) == 1:
@@ -970,6 +1051,9 @@ def main(argv=None):
     L.append("## 4. Queries")
     for r in results:
         L.append("- q%02d: `%s`" % (r["index"], r["sql"].replace("\n", " ")[:200]))
+        if r.get("repair"):
+            L.append("  - auto-repaired: `%s`" % str(r["repair"].get("sql", "")).replace("\n", " ")[:200])
+            L.append("  - repair note: %s" % r["repair"].get("note"))
         if r.get("ok"):
             L.append("  - %d rows in %.2f ms" % (r["n_rows"], r["elapsed_ms"]))
         else:
@@ -1031,8 +1115,10 @@ def main(argv=None):
         "answers": findings,
         "schema": {"tables": schema, "n_tables": len(schema)},
         "dictionary": dictionary,
-        "queries": [{"index": r["index"], "sql": r["sql"], "ok": r["ok"], "n_rows": r.get("n_rows"),
-                     "elapsed_ms": r.get("elapsed_ms"), "error": r.get("error")} for r in results],
+        "queries": [{"index": r["index"], "sql": r["sql"], "sql_ran": r.get("sql_ran"),
+                     "ok": r["ok"], "n_rows": r.get("n_rows"),
+                     "elapsed_ms": r.get("elapsed_ms"), "error": r.get("error"),
+                     "repair": r.get("repair")} for r in results],
         "results": [{"query_index": r["index"], "columns": r.get("columns"), "n_rows": r.get("n_rows"),
                      "preview": r.get("preview"), "csv": r.get("csv")}
                     for r in results if r.get("ok")],

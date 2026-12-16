@@ -89,9 +89,13 @@ are listed in `schema.json → origin`.
    `--profile` (per-table counts and low-cardinality breakdowns).
 5. **Execute** read-only, record columns, row count, elapsed ms; export every
    result to `results/qNN.csv`.
-6. **Error diagnosis**: `no such table` → closest table names; `no such column` →
-   closest columns (table-qualified); `ambiguous column` → which tables own it;
-   write attempt → "read-only" explanation.
+6. **Error diagnosis + conservative repair**: `no such table` → closest table
+   names; `no such column` → closest columns (table-qualified); `ambiguous column`
+   → which tables own it; write attempt → "read-only" explanation. For identifier
+   errors in a SELECT the engine tries the top diagnosis candidates once and keeps
+   `queries.json.repair` = {original_sql, sql, note}; a successful repair is
+   reported as `sql_ran` (original SQL preserved) and never hides the original
+   error. Anything else stays a recorded failure with its diagnosis.
 7. **JOIN fan-out check**: alias-resolved, counts rows vs distinct keys on each
    side. `unique: false` → "many-to-one; joining can multiply rows".
 8. **Quality**: exact duplicate rows, outliers (Tukey 1.5 IQR), empty columns,

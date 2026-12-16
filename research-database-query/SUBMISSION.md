@@ -119,3 +119,9 @@ examples/demo-run.sh          运行 + 确定性校验
 | 无表头 UCI Wine（178×14，另存为 `.csv`） | 识别为 `col_1…col_14`、178 行；自动 profile 21 条查询，包含 `col_1 × 数值列` 的组均值 |
 | 契约字段 `mean_val`（由查询列回填） | `_contract.unresolved == []`，值来自 `v_means.mean_val` |
 | `stress_test.py` | 13/13 通过（空输入、错表名/列名、写操作、非唯一连接键、编码标签等） |
+
+## 七、v1.2 增补（SQL 标识符错误的保守自修复）
+
+- SELECT 因表名/列名写错或列歧义失败时，引擎按诊断给出的最近候选做**一次保守修复**并验证；成功则记录 `queries.json.repair = {original_sql, sql, note}` 与 `sql_ran`，原始错误保留在 `original_error`，报告中标注“auto-repaired”。
+- 修复仅限标识符层面的候选替换，不执行 SQL 生成、不改写数据、不做多语句；无法验证的候选不采用，失败仍带完整诊断进入 `diagnostics`。
+- 这让“SQL 报错后定位并自修复”从诊断升级为可复核的闭环；失败的查询不会被静默替换成猜测的数值。
