@@ -107,3 +107,10 @@ references/chart-selection.md 选图/编码/标注/导出规格
 examples/tiny_case/          合成演示案例（非正式案例）
 examples/demo-run.sh         运行 + 确定性校验
 ```
+
+## 六、v1.1 增补（契约闭环）
+
+1. `output_contract` 字段除顶层精确/别名匹配外，现在还会在 payload 嵌套键中做精确匹配。
+2. 运行摘要输出 `contract_unresolved`；`SKILL.md` 要求先补齐未解析字段再作答，确实无法生成的字段才写入 `uncertainty`。
+3. `result.json` 新增 `answers`（每张图对应图注的一条答案）和 `summary_text`（图注合并摘要）。
+4. 版本号 1.1.0；原有自检、图注、导出与 1.0 行为不变。

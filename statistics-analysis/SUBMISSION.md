@@ -152,3 +152,10 @@ examples/demo-run.sh      确定性校验
    `flat_results` 逐条列出；`resolve` 先精确匹配键名再走别名，避免标量被同名列表遮蔽。
 
 保持不变：不插补、不静默删除、不做因果推断；结论必须配效应量与置信区间。
+
+## 七、v1.2 增补（契约闭环）
+
+1. `output_contract` 字段除顶层精确/别名匹配外，现在还会在 payload 嵌套键中做精确匹配（如 `methods.alpha`、`data_quality.duplicates`）。
+2. 运行摘要输出 `contract_unresolved`，`SKILL.md` 要求先补齐未解析字段再作答；数据确实无法回答的字段才写入 `uncertainty`。
+3. `result.json` 新增 `answers`（每条比较一条可直接引用的结论）和 `summary_text`（合并后的摘要），便于契约字段直接取用。
+4. 版本号 1.2.0；原有自检、报告、结果表与 1.1 行为不变。

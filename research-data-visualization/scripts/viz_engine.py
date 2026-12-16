@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
 import charts as CH  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SCHEMA = "research-data-visualization/1"
 MAX_LEVELS = 12
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
@@ -1088,6 +1088,8 @@ ALIASES = {
     "artifacts": ["artifacts", "outputs", "files", "deliverables"],
     "code": ["code", "script", "scripts", "reproduce"],
     "export": ["export", "exports", "formats", "导出"],
+    "answers": ["answers", "answer", "summary_text", "conclusion", "结论", "答案"],
+    "questions": ["question", "questions", "问题"],
 }
 
 
@@ -1110,15 +1112,36 @@ def contract_fields(contract):
     return [n for n in dict.fromkeys(names) if isinstance(n, str)]
 
 
+def _norm_key(x):
+    return re.sub(r"[^a-z0-9_]", "", str(x).lower())
+
+
 def resolve(name, payload):
-    low = re.sub(r"[^a-z0-9_]", "", str(name).lower())
+    low = _norm_key(name)
     for k, v in payload.items():
-        if re.sub(r"[^a-z0-9_]", "", str(k).lower()) == low:
+        if _norm_key(k) == low:
             return v, k
     for canonical, alts in ALIASES.items():
-        if low in {re.sub(r"[^a-z0-9_]", "", a.lower()) for a in alts} | {canonical}:
+        if low in {_norm_key(a) for a in alts} | {canonical}:
             if canonical in payload:
                 return payload[canonical], canonical
+    # contract field naming a key nested inside the payload: exact normalized
+    # key match only (never a positional guess).
+    stack = [([], payload, 0)]
+    while stack:
+        path, cur, depth = stack.pop(0)
+        if depth > 5:
+            continue
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                if _norm_key(k) == low and not isinstance(v, (dict, list)):
+                    return v, path + [k]
+                if isinstance(v, (dict, list)):
+                    stack.append((path + [str(k)], v, depth + 1))
+        elif isinstance(cur, list):
+            for i, v in enumerate(cur):
+                if isinstance(v, (dict, list)):
+                    stack.append((path + [str(i)], v, depth + 1))
     return None, None
 
 
@@ -1281,6 +1304,8 @@ def run(input_dir, output_dir, work_dir, quiet):
         "outcomes": built.get("outcomes"),
         "figures": figs,
         "captions": captions,
+        "answers": [{"scope": c.get("figure"), "text": c.get("caption")} for c in captions],
+        "summary_text": " ".join(str(c.get("caption") or "") for c in captions) or None,
         "chart_choices": [{"file": f.get("file"), "chart": f.get("chart"),
                            "reason": f.get("reason"),
                            "rejected_alternatives": f.get("rejected_alternatives")} for f in figs],
@@ -1334,7 +1359,9 @@ def run(input_dir, output_dir, work_dir, quiet):
     if not quiet:
         print(json.dumps({"status": status, "case_id": payload["case_id"], "figures": len(figs),
                           "charts": [f.get("chart") for f in figs],
-                          "selfcheck_passed": sc["passed"], "renderer": "matplotlib" if HAS_MPL else "svg"},
+                          "selfcheck_passed": sc["passed"],
+                          "contract_unresolved": unresolved,
+                          "renderer": "matplotlib" if HAS_MPL else "svg"},
                          ensure_ascii=False))
     return 0 if status != "blocked" else 2
 

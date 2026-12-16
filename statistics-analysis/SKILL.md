@@ -35,7 +35,9 @@ python3 "$SKILL_DIR/scripts/stats_analyze.py" --self-test
 ```
 
 The command prints one JSON line: `status`, `tables`, `comparisons`,
-`correlations`, `selfcheck_passed`.
+`correlations`, `selfcheck_passed`, `contract_unresolved`. If
+`contract_unresolved` is not empty, fill those `output_contract` fields and
+re-run before answering.
 
 ## Hard rules (do not deviate)
 
@@ -121,9 +123,12 @@ report recomputes. Do not hand-edit a p-value.
 | `_input_snapshot/` | byte copies of the inputs used |
 
 `result.json` resolution is contract-driven: field names are matched through an
-alias table (`test_results`/`comparisons`/`检验结果` … all resolve), the raw
-contract stays under `_contract` with `filled` / `unresolved`, and the canonical
-payload is always present. Unresolved names are reported, not guessed. When there
+alias table (`test_results`/`comparisons`/`检验结果` … all resolve) and through
+exact matches on nested payload keys, the raw contract stays under `_contract`
+with `filled` / `unresolved`, and the canonical payload is always present.
+Unresolved names are surfaced in the run summary (`contract_unresolved`) and
+reported, not guessed. `answers` holds one quotable sentence per comparison and
+`summary_text` joins them. When there
 is exactly one comparison the scalars (`test`, `statistic`, `df`, `p_value`,
 `effect_size`, `ci95`) are also at the top level; `flat_results` holds one row
 per comparison.
@@ -153,7 +158,10 @@ without matplotlib; if you want PNG, render the SVG in any browser.
 2. **Run** the pipeline. If it exits 2, no readable table — report `blocked`.
 3. **Check** `quality_report`-style output: `selfcheck.json.passed` must be true;
    look at `comparisons.json → assumptions` for any group where normality was
-   "not testable" or rejected.
+   "not testable" or rejected. If `contract_unresolved` is non-empty, read
+   `_contract.fields` in `result.json`; the requested field may need an explicit
+   alias/design hint (or belongs in `uncertainty` if the data cannot answer it).
+   Re-run and confirm it is filled before writing the answer.
 4. **Interpret** using the generated text as a draft, then make sure the final
    answer states: test, statistic with df, p, effect size, CI, direction of the
    effect, and the caveats. Never promote association to causation.
@@ -169,6 +177,7 @@ without matplotlib; if you want PNG, render the SVG in any browser.
 | p is `null` | zero variance or singular design; the record carries a `note`. Report that the test is not computable |
 | normality "not testable" | n < 20 in a group; the rank-based test is primary and the report says so |
 | all group means equal | zero within-group variance; ANOVA/KW return `null` with a note |
+| `contract_unresolved` non-empty | the field is neither an alias nor a nested payload key; check `_contract.fields` and fill it with a real computed field (or list it under `uncertainty` if impossible) |
 | regression missing | it only runs when asked (回归/regression keyword or `design.predictors`) |
 | a column became text that should be numeric | > 20% of its values do not parse as numbers, or it has ≤ 12 distinct values; fix the input or add a cast, do not edit numbers by hand |
 | word "significance" in your answer | make sure it is paired with an effect size and a CI, or it reads as the classic error |

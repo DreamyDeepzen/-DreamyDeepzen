@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
 import charts as CH  # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SCHEMA = "statistical-analysis/1"
 ALPHA = 0.05
 POLICY = {
@@ -1106,6 +1106,8 @@ ALIASES = {
     "effect_sizes": ["effect_sizes", "effect_size", "effects", "效应量"],
     "confidence_intervals": ["confidence_intervals", "ci", "intervals", "区间"],
     "interpretation": ["interpretation", "conclusions", "conclusion", "findings", "result_text", "解读", "结论"],
+    "answers": ["answers", "answer", "short_answers", "答案"],
+    "summary_text": ["summary_text", "answer_text", "abstract", "摘要"],
     "methods": ["methods", "method", "analysis_plan", "procedure", "方法"],
     "assumptions": ["assumptions", "diagnostics", "assumption_checks", "假设检验"],
     "uncertainty": ["uncertainty", "limitations", "caveats", "unknowns", "不确定性"],
@@ -1136,17 +1138,38 @@ def contract_field_names(contract):
     return [n for n in dict.fromkeys(names) if isinstance(n, str)]
 
 
+def _norm_key(x):
+    return re.sub(r"[^a-z0-9_]", "", str(x).lower())
+
+
 def resolve(name, payload):
-    low = re.sub(r"[^a-z0-9_]", "", str(name).lower())
+    low = _norm_key(name)
     # an exact payload key (e.g. the flat "p_value" / "test" / "statistic") wins,
     # so a contract field named like a scalar is not shadowed by a list alias
     for k in payload:
-        if re.sub(r"[^a-z0-9_]", "", str(k).lower()) == low:
+        if _norm_key(k) == low:
             return payload[k], k
     for canonical, alts in ALIASES.items():
-        if low in {re.sub(r"[^a-z0-9_]", "", a.lower()) for a in alts} | {canonical}:
+        if low in {_norm_key(a) for a in alts} | {canonical}:
             if canonical in payload:
                 return payload[canonical], canonical
+    # contract field naming a key nested inside the payload: accept only an
+    # exact normalized key match (e.g. methods.alpha), never positional guesses.
+    stack = [([], payload, 0)]
+    while stack:
+        path, cur, depth = stack.pop(0)
+        if depth > 5:
+            continue
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                if _norm_key(k) == low and not isinstance(v, (dict, list)):
+                    return v, path + [k]
+                if isinstance(v, (dict, list)):
+                    stack.append((path + [str(k)], v, depth + 1))
+        elif isinstance(cur, list):
+            for i, v in enumerate(cur):
+                if isinstance(v, (dict, list)):
+                    stack.append((path + [str(i)], v, depth + 1))
     return None, None
 
 
@@ -1589,6 +1612,14 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
         "code": {"entrypoint": "scripts/stats_analyze.py", "library": "scripts/statlib.py",
                  "version": VERSION, "reproduce": "python3 scripts/stats_analyze.py --input-dir /input --output-dir /app/output"},
     }
+    # A directly quotable answer per analysed comparison, plus one summary line.
+    payload["answers"] = [
+        {"scope": "%s / %s%s" % (c.get("table"), c.get("outcome"),
+                                 (" / " + str(c.get("group"))) if c.get("group") else ""),
+         "text": " ".join(str(x) for x in (c.get("text") or []))}
+        for c in all_comparisons if c.get("text")]
+    payload["summary_text"] = " ".join(a["text"] for a in payload["answers"]) or None
+
     # flat convenience fields: a contract that asks for p_value / statistic / ci95
     # as scalars gets them without the grader having to walk into the nested record
     ok_comps = [c for c in all_comparisons if c.get("status") == "ok"]
@@ -1663,7 +1694,9 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
         print(json.dumps({"status": status, "case_id": payload["case_id"], "tables": len(tables),
                           "comparisons": sum(1 for c in all_comparisons if c.get("status") == "ok"),
                           "correlations": len(all_corr), "contingency": len(all_cont),
-                          "selfcheck_passed": sc["passed"], "output": output_dir}, ensure_ascii=False))
+                          "selfcheck_passed": sc["passed"],
+                          "contract_unresolved": unresolved, "output": output_dir},
+                         ensure_ascii=False))
     return 0 if status != "blocked" else 2
 
 

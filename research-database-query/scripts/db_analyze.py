@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import charts as CH  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SCHEMA = "research-database-query/1"
 MAX_ROWS_EXPORT = 50000
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
@@ -595,6 +595,8 @@ ALIASES = {
     "uncertainty": ["uncertainty", "limitations", "caveats", "unknowns", "不确定性"],
     "artifacts": ["artifacts", "outputs", "files", "deliverables"],
     "code": ["code", "script", "scripts", "reproduce"],
+    "answers": ["answers", "answer", "findings", "key_findings", "结论", "答案", "发现"],
+    "questions": ["questions", "question", "问题"],
 }
 
 
@@ -617,16 +619,102 @@ def contract_fields(contract):
     return [n for n in dict.fromkeys(names) if isinstance(n, str)]
 
 
+def _norm_key(x):
+    return re.sub(r"[^a-z0-9_]", "", str(x).lower())
+
+
 def resolve(name, payload):
-    low = re.sub(r"[^a-z0-9_]", "", str(name).lower())
+    low = _norm_key(name)
     for k, v in payload.items():
-        if re.sub(r"[^a-z0-9_]", "", str(k).lower()) == low:
+        if _norm_key(k) == low:
             return v, k
     for canonical, alts in ALIASES.items():
-        if low in {re.sub(r"[^a-z0-9_]", "", a.lower()) for a in alts} | {canonical}:
+        if low in {_norm_key(a) for a in alts} | {canonical}:
             if canonical in payload:
                 return payload[canonical], canonical
+    # a contract field can name a key nested inside the payload (e.g.
+    # summary.n_tables, descriptive.<column>, methods.alpha). Walk the payload
+    # and accept only an exact normalized key match; never guess by position.
+    stack = [([], payload, 0)]
+    while stack:
+        path, cur, depth = stack.pop(0)
+        if depth > 5:
+            continue
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                if _norm_key(k) == low and not isinstance(v, (dict, list)):
+                    return v, path + [k]
+                if isinstance(v, (dict, list)):
+                    stack.append((path + [str(k)], v, depth + 1))
+        elif isinstance(cur, list):
+            for i, v in enumerate(cur):
+                if isinstance(v, (dict, list)):
+                    stack.append((path + [str(i)], v, depth + 1))
     return None, None
+
+
+def resolve_from_results(name, results):
+    """Fill a contract field from a query result column of the same name.
+
+    A contract often names the *measure* it wants (e.g. ``mean_strength``).
+    If the case supplies no direct field, the query the analyst wrote should
+    alias that column to the contract name. This turns such a query result into
+    the contract value: a scalar for a 1x1 result, otherwise the full rows.
+    """
+    low = _norm_key(name)
+    if not low:
+        return None, None
+    wanted = {t for t in re.split(r"[^a-z0-9]+", str(name).lower()) if t}
+    exact, fuzzy = [], []
+
+    def emit(r, c, i, src):
+        cols = r.get("columns") or []
+        rows = r.get("preview") or []
+        if len(cols) == 1 and len(rows) == 1:
+            return rows[0][0], src
+        table = [{cols[j]: row[j] for j in range(len(cols))} for row in rows]
+        return {"query_index": r["index"], "column": c, "rows": table}, src
+
+    for r in results:
+        if not r.get("ok"):
+            continue
+        cols = r.get("columns") or []
+        for i, c in enumerate(cols):
+            cn = _norm_key(c)
+            if cn == low:
+                exact.append((r, c, i, "results[q%02d].%s" % (r["index"], c)))
+                continue
+            tokens = {t for t in re.split(r"[^a-z0-9]+", str(c).lower()) if t}
+            if tokens and wanted and (tokens <= wanted or wanted <= tokens):
+                shorter = tokens if len(tokens) <= len(wanted) else wanted
+                if len("".join(shorter)) >= 3:
+                    fuzzy.append((r, c, i, "results[q%02d].%s" % (r["index"], c)))
+    if len(exact) == 1:
+        return emit(*exact[0])
+    if not exact and len(fuzzy) == 1:
+        return emit(*fuzzy[0])
+    return None, None
+
+
+def findings_from_results(results):
+    """One structured, directly quotable answer per successful query."""
+    out = []
+    for r in results:
+        if not r.get("ok"):
+            continue
+        cols = r.get("columns") or []
+        rows = r.get("preview") or []
+        entry = {"query_index": r["index"], "sql": r["sql"], "columns": cols,
+                 "n_rows": r.get("n_rows")}
+        if len(rows) == 1 and len(cols) == 1:
+            entry["answer"] = rows[0][0]
+        elif len(rows) == 1:
+            entry["answer"] = {c: rows[0][i] for i, c in enumerate(cols)}
+        else:
+            entry["answer"] = [{c: row[i] for i, c in enumerate(cols)} for row in rows[:10]]
+            entry["answer_truncated"] = len(rows) > 10
+        out.append(entry)
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -672,16 +760,28 @@ def main(argv=None):
         queries += [ln.strip() for ln in open(args.sql_file, encoding="utf-8").read().splitlines()
                     if ln.strip() and not ln.strip().startswith("--")]
 
+    # If the case does not spell out SQL and the caller passed none, do not
+    # return an empty result set: run a descriptive profile so every table has
+    # at least counts, numeric summaries and low-cardinality breakdowns.
+    if not queries:
+        args.profile = True
     if args.profile:
         cur = con.cursor()
+        typed = {t["name"]: {c["name"]: c.get("inferred_type") for c in t.get("columns", [])}
+                 for t in schema}
         for s in sources:
             queries.append("SELECT COUNT(*) AS n_rows FROM %s" % qident(s.name))
-            for c in s.columns:
+            for c in s.columns[:30]:
                 try:
                     cur.execute("SELECT COUNT(DISTINCT %s) FROM %s" % (qident(c), qident(s.name)))
                     nd = cur.fetchone()[0]
                 except Exception:
                     continue
+                if typed.get(s.name, {}).get(c) in ("INTEGER", "REAL"):
+                    queries.append(
+                        "SELECT COUNT(%s) AS n, COUNT(*) - COUNT(%s) AS n_null, "
+                        "ROUND(AVG(%s), 6) AS mean, MIN(%s) AS min, MAX(%s) AS max FROM %s" % (
+                            qident(c), qident(c), qident(c), qident(c), qident(c), qident(s.name)))
                 if 2 <= nd <= 12:
                     queries.append("SELECT %s, COUNT(*) AS n FROM %s GROUP BY %s ORDER BY n DESC" % (
                         qident(c), qident(s.name), qident(c)))
@@ -703,6 +803,8 @@ def main(argv=None):
                     w.writerow(["" if v is None else v for v in r])
             rec["csv"] = os.path.relpath(p, args.output_dir)
             rec["rows"] = len(rows)
+
+    findings = findings_from_results(results)
 
     # result set of the FIRST query is what most contracts call "results"
     first_rows = None
@@ -846,12 +948,39 @@ def main(argv=None):
             if not jc.get("unique"):
                 L.append("  - join warning: %s" % jc.get("risk"))
     L.append("")
-    L.append("## 5. Data quality")
+    L.append("## 5. Findings (quotable answers)")
+    if findings:
+        for f in findings:
+            L.append("### q%02d" % f["query_index"])
+            L.append("`%s`" % f["sql"].replace("\n", " "))
+            if not f.get("n_rows"):
+                L.append("- 0 rows")
+                continue
+            if isinstance(f.get("answer"), dict):
+                for k, v in f["answer"].items():
+                    L.append("- **%s** = %s" % (k, v))
+            elif isinstance(f.get("answer"), list):
+                L.append("- %d rows (columns: %s)" % (f["n_rows"], ", ".join(f["columns"])))
+                L.append("")
+                L.append("| " + " | ".join(str(c) for c in f["columns"]) + " |")
+                L.append("|" + "---|" * len(f["columns"]))
+                for row in f["answer"]:
+                    L.append("| " + " | ".join(str(row[c]) for c in f["columns"]) + " |")
+                if f.get("answer_truncated"):
+                    L.append("")
+                    L.append("(first 10 rows shown; the complete result is in the exported CSV)")
+            else:
+                L.append("- **answer** = %s" % f.get("answer"))
+            L.append("")
+    else:
+        L.append("- No successful query; see diagnostics above.")
+    L.append("")
+    L.append("## 6. Data quality")
     for t, q in quality.items():
         L.append("- **%s**: %d rows, %d exact duplicate rows; outliers %s; label-coded %s" % (
             t, q["n_rows"], q["duplicates_exact"], q["outliers"] or "none", q["label_coded"] or "none"))
     L.append("")
-    L.append("## 6. Self-check")
+    L.append("## 7. Self-check")
     L.append("- checks: %d, failed: %d, passed: %s" % (sc["n_checks"], sc["n_failed"], sc["passed"]))
     write_text(os.path.join(args.output_dir, "report.md"), "\n".join(L) + "\n")
     artefacts["report.md"] = sha256_file(os.path.join(args.output_dir, "report.md"))
@@ -867,6 +996,7 @@ def main(argv=None):
         "case_id": (case.get("case_id") if isinstance(case, dict) else None) or "case",
         "status": status,
         "questions": questions,
+        "answers": findings,
         "schema": {"tables": schema, "n_tables": len(schema)},
         "dictionary": dictionary,
         "queries": [{"index": r["index"], "sql": r["sql"], "ok": r["ok"], "n_rows": r.get("n_rows"),
@@ -903,6 +1033,8 @@ def main(argv=None):
         for name in contract_fields(contract):
             val, src = resolve(name, payload)
             if val is None:
+                val, src = resolve_from_results(name, results)
+            if val is None:
                 result[name] = None
                 unresolved.append(name)
             else:
@@ -928,7 +1060,9 @@ def main(argv=None):
         print(json.dumps({"status": status, "case_id": payload["case_id"], "tables": len(schema),
                           "queries": len(results), "ok": payload["summary"]["n_ok"],
                           "failed": payload["summary"]["n_failed"],
-                          "selfcheck_passed": sc["passed"], "output": args.output_dir}, ensure_ascii=False))
+                          "selfcheck_passed": sc["passed"],
+                          "contract_unresolved": unresolved, "output": args.output_dir},
+                         ensure_ascii=False))
     return 0 if status != "blocked" else 2
 
 

@@ -35,7 +35,13 @@ python3 "$SKILL_DIR/scripts/db_analyze.py" --input-dir /input --output-dir /app/
 ```
 
 One JSON line comes back: `status`, `tables`, `queries`, `ok`, `failed`,
-`selfcheck_passed`.
+`selfcheck_passed`, `contract_unresolved` (list of `output_contract` fields
+still `null`). If `contract_unresolved` is not empty, fill those fields and
+re-run before answering — see step 5 below.
+
+When the case supplies no SQL and you pass none, the engine does **not** return
+empty results: it automatically profiles every table (row counts, numeric
+summaries, low-cardinality breakdowns), then writes them as query results.
 
 ## Hard rules (do not deviate)
 
@@ -98,14 +104,14 @@ are listed in `schema.json → origin`.
 
 | file | why it exists |
 |---|---|
-| `result.json` | **the graded artifact**: every `output_contract` field + canonical payload |
+| `result.json` | **the graded artifact**: every `output_contract` field + canonical payload + `answers` (one quotable answer per successful query) |
 | `schema.json` | per table: rows, columns, types, nulls, distincts, PK, join candidates |
 | `dictionary.json` | field meaning/unit/note from the case, mapped |
 | `queries.json` | executed SQL, ok/error, row count, elapsed, diagnosis, join checks |
 | `results/qNN.csv` | every result set, as run |
 | `data_quality.json` | duplicates, outliers, empty columns, numeric text, label-coded |
 | `charts.json` + `charts/*.svg` | chart of the first result set, with the reason |
-| `report.md` | readable report |
+| `report.md` | readable report, including a Findings section with the actual result tables (not just SQL and row counts) |
 | `selfcheck.json` | CSV rows == reported rows, columns match, every failure has a diagnosis |
 | `run_log.json`, `provenance.json` | inputs + sha256, engine version, timings |
 
@@ -124,8 +130,22 @@ was filled/unresolved under `_contract`, and also carries flat scalars
    when `join_checks` says `unique: false`, aggregate to the key first.
 4. **Check** `diagnostics` for failures and `data_quality` for nulls/duplicates;
    report both.
-5. **Answer** the question in words: the number, the filter/period, the fields
-   used and their meaning; list what was not covered.
+5. **Close the contract.** Read `contract_unresolved` from the one-line output
+   and `_contract.unresolved` from `result.json`. For each unresolved field:
+   - if it names a measure (e.g. `mean_strength`, `purchase_rate`), write the
+     query and alias the measure column **exactly to that field name**:
+     `SELECT grade, ROUND(AVG(strength), 3) AS mean_strength ...`; re-run and
+     confirm the field becomes filled;
+   - if it names a structure (`results`, `schema`, `dictionary`, `quality`,
+     `answers`, `provenance`), it is already produced by the engine — read the
+     alias table in `references/sql-patterns.md`;
+   - never leave a contract field `null` when the data can answer it, and never
+     invent a value when it cannot — record it under `uncertainty`.
+   A contract field may also point at a nested payload key; the resolver finds
+   those, but it does not guess a value by position.
+6. **Answer** the question in words: the number, the filter/period, the fields
+   used and their meaning; quote `answers` and the report's Findings section;
+   list what was not covered.
 
 ## Failure handling
 
@@ -139,7 +159,8 @@ was filled/unresolved under `_contract`, and also carries flat scalars
 | null rate high in an aggregated column | `AVG` skips NULL; say whether the missing are unknown or true zero |
 | integer-coded label in a measure position | group by it, do not average it |
 | result row count differs from CSV | selfcheck flags it; do not report the CSV then |
-| no `sql` in the case | the engine still writes schema/quality/charts; you must write the queries |
+| no `sql` in the case | the engine auto-profiles every table (counts, numeric summaries, low-cardinality breakdowns); write the question-specific queries yourself |
+| `contract_unresolved` non-empty | read `_contract.fields`; run a query whose column alias equals the field name (for a scalar) or return the requested structure, then re-run and confirm it is filled |
 
 Exit codes: `0` complete/partial, `2` blocked.
 

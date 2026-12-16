@@ -30,7 +30,9 @@ python3 "$SKILL_DIR/scripts/viz_engine.py" --self-test     # synthetic, no netwo
 ```
 
 Output line: `status`, `figures`, `charts` (types chosen), `selfcheck_passed`,
-`renderer` (`matplotlib` or `svg`).
+`contract_unresolved`, `renderer` (`matplotlib` or `svg`). If
+`contract_unresolved` is not empty, fill those `output_contract` fields and
+re-run before answering.
 
 ## Hard rules (do not deviate)
 
@@ -103,8 +105,11 @@ Alternatives rejected are recorded next to the reason.
 | `provenance.json`, `run_log.json` | input hashes, engine version, matplotlib availability, timings |
 
 `result.json` resolves `output_contract` names through an alias table
-(`figures`/`charts`/`图件`, `captions`/`图注`, `chart_choices`/`图表选择`, …),
-keeps the raw contract under `_contract`, and lists unresolved names.
+(`figures`/`charts`/`图件`, `captions`/`图注`, `chart_choices`/`图表选择`, …) and
+exact matches on nested payload keys, keeps the raw contract under `_contract`,
+and lists unresolved names in both `_contract.unresolved` and the run summary
+(`contract_unresolved`). `answers` carries one caption-backed answer per figure
+and `summary_text` joins them.
 
 ## Workflow
 
@@ -113,6 +118,9 @@ keeps the raw contract under `_contract`, and lists unresolved names.
 2. **Run** the engine. Check `chart_choices` — does the chosen chart type match
    the question (mean comparison → bar+CI; distribution → box; trend → line)?
 3. **Read** `captions.md` and make sure n, unit and error-bar meaning are right.
+   If `contract_unresolved` is non-empty, check `_contract.fields`; produce/fill
+   the requested field (e.g. a figure/caption/title key) and re-run. Do not
+   leave contract fields `null` when the engine can supply them.
 4. **Check** `selfcheck.json.passed`; if false, read the failing check.
 5. **Answer** with the figure file(s), the chart choice and the caveats; quote the
    self-check; never claim a result the figure does not show.
@@ -128,6 +136,7 @@ keeps the raw contract under `_contract`, and lists unresolved names.
 | unit unknown | caption says "unit: not given" — do not fabricate a unit |
 | palette check failed | fewer luminance-separated colours than groups; hatch is the second cue, report the gap |
 | long labels overlap | rotate/shorten; do not delete the labels |
+| `contract_unresolved` non-empty | the field is not an alias or nested key; check `_contract.fields`, supply a real figure/caption/title field, re-run, or list it in `uncertainty` |
 
 Exit codes: `0` complete/partial, `2` blocked.
 

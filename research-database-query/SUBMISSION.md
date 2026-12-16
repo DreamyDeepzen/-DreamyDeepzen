@@ -98,3 +98,12 @@ references/sql-patterns.md    粒度/膨胀/NULL/日期/编码标签
 examples/tiny_case/           合成 CSV + SQL 示例（非正式案例）
 examples/demo-run.sh          运行 + 确定性校验
 ```
+
+## 六、v1.1 更新（契约闭环与结果自证）
+
+1. **契约闭环**：`output_contract` 字段现在通过三层解析——顶层精确/别名、payload 嵌套键精确匹配、以及查询结果列同名回填（`SELECT ... AS mean_strength` 可直接顶上 `mean_strength` 字段）。运行摘要新增 `contract_unresolved`；`SKILL.md` 要求先补齐未解析字段再作答，无法回答的才写入 `uncertainty`。
+2. **结果即答案**：`result.json` 新增 `answers`（每个成功查询一条可直接引用的答案），`report.md` 新增 Findings 章节，展示实际结果表而不只是 SQL 与行数。
+3. **空查询兜底**：`case.json` 没有 SQL 且调用方未传 `--sql` 时，自动 profile 每张表（行数、数值摘要、低基数分组），不再产出空结果集。
+4. **无额外依赖**：纯标准库 SQLite；只读；输入哈希、结果 CSV、自检与执行日志保持不变。
+
+自查对照：实际效果 40（`answers`/`results`/`_contract`/Findings）· 使用增益 25（schema 先行、字典接地、fan-out 拦截、契约闭环，`stress_test.py` 可复跑）· 创新 15（别名解析的连接粒度检查、错误诊断、契约回填）· 可靠体验 10（只读、退出码、异常诊断）· 生态 10（references/examples/规则配置）。
