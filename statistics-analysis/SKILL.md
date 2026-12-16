@@ -85,7 +85,7 @@ A unique-id column is never a grouping variable (sample ids are labels).
 | paired before/after | paired t | Wilcoxon signed-rank, Cohen's dz |
 | association of two numbers | Pearson r + Fisher-z CI | Spearman rho; Holm-adjusted p across all scanned pairs |
 | association of two categories | chi-square | Fisher exact for 2×2; warning when min expected < 5 |
-| outcome ~ predictors | OLS with t-tests, R², adj R², F | only when the case asks for it |
+| outcome ~ predictors | OLS with t-tests, R², adj R², F, VIF, residual diagnostics | when the case asks for 回归/predict/影响/因素/关系 |
 
 Descriptives for every column: n, missing, mean, sd, se, median, q1, q3, min,
 max, skew, kurtosis, mean CI; category counts.

@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
 import charts as CH  # noqa: E402
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 SCHEMA = "statistical-analysis/1"
 ALPHA = 0.05
 POLICY = {
@@ -801,6 +801,11 @@ def ols(y, xcols, names):
     return {"n": n, "k": k, "r_squared": r2, "adj_r_squared": adj,
             "F": F, "F_p": S.f_sf(F, k - 1, n - k) if F is not None else None,
             "sigma2": sigma2,
+            "residual_diagnostics": {
+                "residual_sd": math.sqrt(sigma2),
+                "normality": S.normality(resid) if n >= 20 else
+                             {"status": "not_testable", "reason": "n < 20"},
+                "note": "residual diagnostics are descriptive; they do not validate a causal model"},
             "terms": [{"name": nm, "estimate": beta[i], "se": se[i],
                        "t": tvals[i], "p": pvals[i],
                        "ci95": [beta[i] - S.t_ppf(0.975, n - k) * se[i],
@@ -811,7 +816,10 @@ def ols(y, xcols, names):
 def regression_scan(rows, header, types, design, task_text, case=None):
     """Run OLS only when the case asks for it (keyword or explicit predictors)."""
     wanted = False
-    if re.search(r"回归|regression|\bOLS\b|predict|预测|线性模型|linear model", (task_text or "") + " " + json.dumps(design, ensure_ascii=False)):
+    if re.search(r"回归|regression|\bOLS\b|predict|预测|线性模型|linear model|"
+                 r"influence|affect|factor|associat|relationship|determinant|driver|"
+                 r"影响|因素|关系|关联",
+                 (task_text or "") + " " + json.dumps(design, ensure_ascii=False)):
         wanted = True
     preds = deep_find(case or {}, ["predictors", "independent_variables", "x"], max_depth=3)
     if not wanted:
@@ -853,7 +861,21 @@ def regression_scan(rows, header, types, design, task_text, case=None):
     fit = ols([d[0] for d in data], [d[1] for d in data], preds)
     if not fit:
         return []
-    return [{"outcome": y_name, "predictors": preds, "n": fit["n"], **fit}]
+    # VIF: how much each predictor is explained by the other predictors.
+    vif = {}
+    if len(preds) >= 2:
+        for j, p in enumerate(preds):
+            yj = [d[1][j] for d in data]
+            others = [d[1][:j] + d[1][j + 1:] for d in data]
+            f2 = ols(yj, others, [q for q in preds if q != p])
+            if f2 and f2.get("r_squared") is not None and f2["r_squared"] < 1 - 1e-12:
+                vif[p] = 1.0 / (1.0 - f2["r_squared"])
+            else:
+                vif[p] = None
+    return [{"outcome": y_name, "predictors": preds, "n": fit["n"], **fit,
+             "multicollinearity": {"vif": vif, "flag_gt_10": sorted(
+                 [k for k, v in vif.items() if v is not None and v > 10]),
+                 "note": "VIF > 10 is flagged as a warning, not an automatic deletion rule"}}]
 
 
 
@@ -1543,6 +1565,16 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
             c.get("outcome"), ", ".join(c.get("predictors") or []),
             fmt(c.get("r_squared"), 3), fmt(c.get("adj_r_squared"), 3),
             fmt(c.get("F"), 3), p_text(c.get("F_p"))))
+        mc = c.get("multicollinearity") or {}
+        if mc.get("vif"):
+            L.append("  - VIF: %s; flagged (>10): %s" % (
+                ", ".join("%s=%s" % (k, fmt(v, 2)) for k, v in mc["vif"].items()),
+                ", ".join(mc.get("flag_gt_10") or []) or "none"))
+        rd = c.get("residual_diagnostics") or {}
+        if rd:
+            L.append("  - residual SD = %s; residual normality p = %s" % (
+                fmt(rd.get("residual_sd"), 3),
+                fmt((rd.get("normality") or {}).get("p"), 3)))
     L.append("")
     L.append("## 6. Contingency tables\n")
     for c in all_cont:
