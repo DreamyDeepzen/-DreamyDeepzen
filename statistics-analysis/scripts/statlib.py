@@ -381,6 +381,34 @@ def ttest_rel(a, b):
             "n_pairs": n}
 
 
+def welch_anova(groups):
+    """Welch's heteroscedastic one-way ANOVA (no equal-variance assumption)."""
+    arrs = [[float(x) for x in g if x is not None] for g in groups]
+    arrs = [g for g in arrs if len(g) >= 2]
+    k = len(arrs)
+    if k < 2:
+        return None
+    ns = [len(g) for g in arrs]
+    means = [mean(g) for g in arrs]
+    vars_ = [variance(g) for g in arrs]
+    if any(v is None or v <= 0 for v in vars_):
+        return None
+    w = [ns[i] / vars_[i] for i in range(k)]
+    W = sum(w)
+    m = sum(w[i] * means[i] for i in range(k)) / W
+    A = sum(w[i] * (means[i] - m) ** 2 for i in range(k)) / (k - 1)
+    tmp = sum((1 - w[i] / W) ** 2 / (ns[i] - 1) for i in range(k))
+    if tmp <= 0:
+        return None
+    B = 1 + (2 * (k - 2) / (k * k - 1)) * tmp
+    F = A / B
+    df1 = k - 1
+    df2 = (k * k - 1) / (3 * tmp)
+    return {"method": "Welch ANOVA", "F": F, "df1": df1, "df2": df2,
+            "p": f_sf(F, df1, df2), "k": k,
+            "note": "heteroscedastic one-way test; means are weighted by n_i/s_i^2"}
+
+
 def anova_oneway(groups):
     groups = [list(g) for g in groups]
     k = len(groups)

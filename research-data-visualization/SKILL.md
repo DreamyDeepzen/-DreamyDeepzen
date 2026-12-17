@@ -62,13 +62,20 @@ re-run before answering.
 
 | source | used for |
 |---|---|
-| `case.json` | question, design (`group`, `outcome`, optional `chart` request — honored when the data shape supports it), dictionary (units), `output_contract` |
+| `case.json` | question, design (`group`, `outcome`, optional `chart` request), **`figure_requests[]`** (figure_id/purpose/chart_hint/x/y/group/variables/error_bar/width_mm/height_mm/dpi/format/labels/title), dictionary (units/labels), `output_contract`; inline `dataset.rows` when no file exists |
 | `task.md` | the written question (objective words choose bar-vs-box) |
 | `*.csv .tsv .psv` | tables: encoding + delimiter sniffed |
 | `*.xlsx .xlsm` | every sheet (zip/xml reader, no pandas) |
 | `*.db .sqlite .sqlite3` | every non-system table, read-only |
 
 ## Chart selection table
+
+When `figure_requests[]` is present, one figure is rendered per request using its
+x/y/group, chart hint (bar/box/scatter/histogram/line/heatmap/bar_counts),
+error-bar type (ci95/sd/se/none), labels, title, width_mm/height_mm and dpi;
+rendered figures record `figure_id`, `purpose`, `request`, `plot_data`,
+`data_to_visual` and `format_gaps`. Requested heatmaps use Pearson r with a fixed
+[-1,1] diverging scale.
 
 | data | chart | why |
 |---|---|---|
@@ -96,7 +103,7 @@ Alternatives rejected are recorded next to the reason.
 | file | why it exists |
 |---|---|
 | `result.json` | **the graded artifact**: contract fields + canonical payload + flat scalars |
-| `figures/*.png` `*.svg` | the figures (PNG 300 dpi when matplotlib is present) |
+| `figures/*.pdf` `*.png` `*.svg` | each figure as PDF (TrueType embedded, `pdf.fonttype=42`) + PNG (300–900 dpi) + editable SVG when matplotlib is present; SVG-only fallback otherwise |
 | `figures.json` | per figure: chart, reason, rejected alternative, panel map, n, stats, caption, dpi, width, renderer, and `plot_data` (the exact grouped n/mean/sd/median/quartiles/95% CI behind each mark) |
 | `captions.md` / `captions.json` | captions |
 | `charts.json` | chart manifest (same reason, for the generic alias) |
@@ -104,7 +111,9 @@ Alternatives rejected are recorded next to the reason.
 | `selfcheck.json` | files exist, SVG has dimensions, dpi ≥ 300, width fits a column, caption present, palette luminance gap |
 | `provenance.json`, `run_log.json` | input hashes, engine version, matplotlib availability, timings |
 
-`result.json` resolves `output_contract` names through an alias table
+`result.json` also carries `figure_requests` (echoed), `data_to_visual_map`
+(source column → x/y/group per figure) and `format_gaps` (requested but unmet
+formats, never silently dropped). `result.json` resolves `output_contract` names through an alias table
 (`figures`/`charts`/`图件`, `captions`/`图注`, `chart_choices`/`图表选择`, …) and
 exact matches on nested payload keys, keeps the raw contract under `_contract`,
 and lists unresolved names in both `_contract.unresolved` and the run summary

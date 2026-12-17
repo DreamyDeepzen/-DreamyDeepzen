@@ -44,11 +44,14 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import charts as CH  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 SCHEMA = "research-database-query/1"
 MAX_ROWS_EXPORT = 50000
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
              "nd", "nd.", "n.d.", "缺", "缺失", "未检测", "未测", "--", "-", "—", "?"}
+VALUE_UNIT_RE = re.compile(
+    r"^\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*"
+    r"([A-Za-zµμ°%][A-Za-z0-9µμ°%._/\-]*)\s*$")
 
 
 # --------------------------------------------------------------------------
@@ -211,13 +214,16 @@ def infer_sql_type(values):
 class Source:
     """One table in the in-memory database plus where it came from."""
 
-    def __init__(self, name, columns, rows, origin, declared_types=None, pk=None):
+    def __init__(self, name, columns, rows, origin, declared_types=None, pk=None,
+                 fks=None, indexes=None):
         self.name = name
         self.columns = columns
         self.rows = rows
         self.origin = origin
         self.declared_types = declared_types or {}
         self.pk = pk or []
+        self.fks = fks or []
+        self.indexes = indexes or []
 
 
 def build_db(info):
@@ -251,7 +257,7 @@ def build_db(info):
                     c2.execute("SELECT * FROM %s" % qident(t))
                     cols = [d[0] for d in c2.description]
                     rows = [list(r) for r in c2.fetchall()]
-                    types, pk = {}, []
+                    types, pk, fks, idxs = {}, [], [], []
                     try:
                         c3 = src.cursor()
                         c3.execute("PRAGMA table_info(%s)" % qident(t))
@@ -260,10 +266,33 @@ def build_db(info):
                         pk = [r[1] for r in info_rows if r[5]]
                     except Exception:
                         pass
+                    try:
+                        c3 = src.cursor()
+                        c3.execute("PRAGMA foreign_key_list(%s)" % qident(t))
+                        fks = [{"table": r[2], "from": r[3], "to": r[4]}
+                               for r in c3.fetchall()]
+                    except Exception:
+                        fks = []
+                    try:
+                        c3 = src.cursor()
+                        c3.execute("PRAGMA index_list(%s)" % qident(t))
+                        for r in c3.fetchall():
+                            cols_i = []
+                            try:
+                                ci = src.cursor()
+                                ci.execute("PRAGMA index_info(%s)" % qident(r[1]))
+                                cols_i = [x[2] for x in ci.fetchall() if x[2]]
+                            except Exception:
+                                pass
+                            idxs.append({"name": r[1], "unique": bool(r[2]),
+                                         "origin": r[3] if len(r) > 3 else None,
+                                         "columns": cols_i})
+                    except Exception:
+                        idxs = []
                     tn = unique_table(t)
                     sources.append(Source(tn, cols, rows,
                                           {"file": rel, "table": t, "kind": "sqlite-" + kind},
-                                          types, pk))
+                                          types, pk, fks, idxs))
                 src.close()
             elif ext in (".csv", ".tsv", ".psv"):
                 cols, rows = read_csv_rows(path)
@@ -326,7 +355,9 @@ def schema_card(con, sources):
                 fks.append({"column": c, "candidate": "join key by name; verify uniqueness before joining"})
         out.append({"name": s.name, "origin": s.origin, "n_rows": n,
                     "n_columns": len(s.columns), "columns": cols,
-                    "primary_key": pk, "join_candidates": fks, "indexes": indexes})
+                    "primary_key": pk, "foreign_keys": list(getattr(s, "fks", []) or []),
+                    "indexes": list(getattr(s, "indexes", []) or []),
+                    "join_candidates": fks})
     return out
 
 
@@ -544,10 +575,70 @@ def attempt_repair(con, sql, diag):
     return None
 
 
+def query_plan(con, sql):
+    """Record SQLite's plan for a SELECT so a full scan is visible, not implicit."""
+    try:
+        cur = con.cursor()
+        cur.execute("EXPLAIN QUERY PLAN " + sql)
+        rows = cur.fetchall()
+        steps = []
+        for r in rows:
+            detail = str(r[-1]) if r else ""
+            steps.append({"id": r[0] if len(r) > 0 else None,
+                          "parent": r[1] if len(r) > 1 else None,
+                          "detail": detail})
+        full = any(str(s["detail"]).upper().startswith("SCAN") for s in steps)
+        return {"steps": steps, "full_scan": full}
+    except Exception:
+        return None
+
+
+def result_fanout(rec):
+    """Flag a JOIN result whose key repeats while the query has no aggregation."""
+    if not rec.get("join_checks") or not rec.get("columns"):
+        return []
+    sql = rec.get("sql_ran") or rec.get("sql") or ""
+    if re.search(r"\b(group\s+by|distinct)\b", sql, re.I):
+        return []
+    cols = [str(c) for c in rec["columns"]]
+    rows = rec.get("rows") or []
+    out, seen = [], set()
+    for ch in rec["join_checks"]:
+        key = ch.get("key")
+        if not key:
+            continue
+        for i, c in enumerate(cols):
+            last = str(c).split(".")[-1].lower()
+            if last == str(key).lower() and (i, key) not in seen:
+                vals = [str(r[i]) for r in rows if r[i] is not None]
+                nd = len(set(vals))
+                if 0 < nd < len(vals):
+                    out.append({"key": key, "column": c, "n_rows": len(rows),
+                                "n_distinct": nd, "flag": "possible_join_fanout",
+                                "advice": "aggregate the child table to the key (GROUP BY key) before joining"})
+                    seen.add((i, key))
+                break
+    if not out:
+        # the join key may not be selected in the output; fall back to the
+        # base-table evidence ("many-to-one key") rather than staying silent.
+        for ch in rec["join_checks"]:
+            if not ch.get("unique") and (ch.get("key"), "base") not in seen:
+                out.append({"key": ch.get("key"), "left": ch.get("left"),
+                            "right": ch.get("right"), "n_rows": len(rows),
+                            "flag": "possible_join_fanout",
+                            "evidence": ch.get("risk"),
+                            "advice": "aggregate the child table to the key (GROUP BY key) before joining"})
+                seen.add((ch.get("key"), "base"))
+    return out
+
+
 def run_query(con, sql, sources, idx):
     t0 = time.time()
     rec = {"index": idx, "sql": sql, "ok": False, "columns": [], "rows": [], "n_rows": 0,
-           "elapsed_ms": 0, "error": None, "diagnosis": None, "join_checks": []}
+           "elapsed_ms": 0, "error": None, "diagnosis": None, "join_checks": [],
+           "query_plan": None, "fanout_warnings": []}
+    if re.match(r"\s*(select|with)\b", sql, re.I):
+        rec["query_plan"] = query_plan(con, sql)
     try:
         con.execute("PRAGMA query_only = ON")
     except Exception:
@@ -560,6 +651,7 @@ def run_query(con, sql, sources, idx):
         rec.update({"ok": True, "columns": cols, "n_rows": len(rows),
                     "rows": rows[:MAX_ROWS_EXPORT], "truncated": len(rows) > MAX_ROWS_EXPORT})
         rec["join_checks"] = join_checks(con, sql, len(rows))
+        rec["fanout_warnings"] = result_fanout(rec)
     except Exception as exc:
         rec["error"] = str(exc)
         rec["diagnosis"] = diagnose(con, sql, exc)
@@ -575,6 +667,8 @@ def run_query(con, sql, sources, idx):
                             "truncated": len(rows) > MAX_ROWS_EXPORT,
                             "repair": rep, "original_error": rec["error"]})
                 rec["join_checks"] = join_checks(con, rep["sql"], len(rows))
+                rec["query_plan"] = query_plan(con, rep["sql"])
+                rec["fanout_warnings"] = result_fanout(rec)
                 rec["diagnosis_original"] = rec.pop("diagnosis")
                 rec["error"] = None
                 rec["diagnosis"] = None
@@ -619,7 +713,8 @@ def quality_checks(con, sources):
     out = {}
     for s in sources:
         rec = {"n_rows": len(s.rows), "duplicates_exact": 0, "outliers": {}, "label_coded": [],
-               "numeric_text": [], "empty_columns": []}
+               "numeric_text": [], "empty_columns": [], "value_units": {},
+               "unit_conflict": []}
         seen = {}
         for r in s.rows:
             k = tuple(str(x) for x in r)
@@ -661,6 +756,18 @@ def quality_checks(con, sources):
                 closed = sum(1 for v in nonnull if num(v) is not None)
                 if closed / len(nonnull) >= 0.8:
                     rec["numeric_text"].append(c)
+                # one column carrying several measurement units ("12.5 mg/L" and
+                # "9.1 ug/mL") must never be averaged as if unit-homogeneous.
+                units = {}
+                for v in nonnull:
+                    m = VALUE_UNIT_RE.match(str(v))
+                    if m:
+                        u = m.group(2)
+                        units[u] = units.get(u, 0) + 1
+                if units:
+                    rec["value_units"][c] = units
+                    if len(units) >= 2:
+                        rec["unit_conflict"].append(c)
         out[s.name] = rec
     return out
 
@@ -917,6 +1024,9 @@ def main(argv=None):
             rec["csv"] = os.path.relpath(p, args.output_dir)
             rec["rows"] = len(rows)
 
+    timings = [{"index": r["index"], "elapsed_ms": r.get("elapsed_ms")} for r in results]
+    for r in results:
+        r.pop("elapsed_ms", None)
     findings = findings_from_results(results)
 
     # result set of the FIRST query is what most contracts call "results"
@@ -1027,7 +1137,7 @@ def main(argv=None):
 
     # ---- report -----------------------------------------------------------
     L = ["# Database query and analysis report", ""]
-    L.append("Generated by `scripts/db_analyze.py` %s at %s." % (VERSION, now_iso()))
+    L.append("Generated by `scripts/db_analyze.py` %s." % VERSION)
     L.append("")
     L.append("## 1. Sources")
     for i in inputs:
@@ -1055,7 +1165,7 @@ def main(argv=None):
             L.append("  - auto-repaired: `%s`" % str(r["repair"].get("sql", "")).replace("\n", " ")[:200])
             L.append("  - repair note: %s" % r["repair"].get("note"))
         if r.get("ok"):
-            L.append("  - %d rows in %.2f ms" % (r["n_rows"], r["elapsed_ms"]))
+            L.append("  - %d rows" % r["n_rows"])
         else:
             L.append("  - ERROR: %s" % r.get("error"))
             for s in (r.get("diagnosis") or {}).get("suggestions", []):
@@ -1095,6 +1205,12 @@ def main(argv=None):
     for t, q in quality.items():
         L.append("- **%s**: %d rows, %d exact duplicate rows; outliers %s; label-coded %s" % (
             t, q["n_rows"], q["duplicates_exact"], q["outliers"] or "none", q["label_coded"] or "none"))
+        for c in q.get("unit_conflict") or []:
+            L.append("  - unit conflict in `%s`: %s — do not average or convert silently" % (
+                c, q["value_units"].get(c)))
+        for c, u in (q.get("value_units") or {}).items():
+            if c not in (q.get("unit_conflict") or []):
+                L.append("  - units in `%s`: %s" % (c, u))
     L.append("")
     L.append("## 7. Self-check")
     L.append("- checks: %d, failed: %d, passed: %s" % (sc["n_checks"], sc["n_failed"], sc["passed"]))
@@ -1117,14 +1233,18 @@ def main(argv=None):
         "dictionary": dictionary,
         "queries": [{"index": r["index"], "sql": r["sql"], "sql_ran": r.get("sql_ran"),
                      "ok": r["ok"], "n_rows": r.get("n_rows"),
-                     "elapsed_ms": r.get("elapsed_ms"), "error": r.get("error"),
-                     "repair": r.get("repair")} for r in results],
+                     "error": r.get("error"), "repair": r.get("repair"),
+                     "full_scan": bool((r.get("query_plan") or {}).get("full_scan")),
+                     "fanout_warnings": r.get("fanout_warnings") or []} for r in results],
         "results": [{"query_index": r["index"], "columns": r.get("columns"), "n_rows": r.get("n_rows"),
                      "preview": r.get("preview"), "csv": r.get("csv")}
                     for r in results if r.get("ok")],
         "diagnostics": [{"query_index": r["index"], "error": r.get("error"), "diagnosis": r.get("diagnosis")}
                         for r in results if not r.get("ok")],
         "join_checks": [jc for r in results for jc in (r.get("join_checks") or [])],
+        "fanout_warnings": [w for r in results for w in (r.get("fanout_warnings") or [])],
+        "unit_conflicts": [{"table": t, "column": c, "units": q["value_units"].get(c)}
+                           for t, q in quality.items() for c in (q.get("unit_conflict") or [])],
         "quality": quality,
         "charts": chart_meta,
         "chart_choices": [{"file": c.get("file"), "chart": c.get("chart"), "reason": c.get("reason")}
@@ -1171,6 +1291,7 @@ def main(argv=None):
         t0, timezone.utc).replace(microsecond=0).isoformat(), "finished_utc": now_iso(),
         "duration_s": round(time.time() - t0, 3), "python": sys.version.split()[0],
         "inputs": inputs, "tables": [t["name"] for t in schema], "queries": len(results),
+        "timings": timings,
         "warnings": info["warnings"], "stage_errors": load_errors}
     write_json(os.path.join(args.output_dir, "run_log.json"), run_log)
 

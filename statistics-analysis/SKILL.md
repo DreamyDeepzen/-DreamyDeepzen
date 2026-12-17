@@ -86,6 +86,7 @@ A unique-id column is never a grouping variable (sample ids are labels).
 | association of two numbers | Pearson r + Fisher-z CI | Spearman rho; Holm-adjusted p across all scanned pairs |
 | association of two categories | chi-square | Fisher exact for 2×2; warning when min expected < 5 |
 | outcome ~ predictors | OLS with t-tests, R², adj R², F, VIF, residual diagnostics | when the case asks for 回归/predict/影响/因素/关系 |
+| >=3 groups, unequal variances | Welch ANOVA | reported with ordinary ANOVA + Kruskal-Wallis |
 
 Descriptives for every column: n, missing, mean, sd, se, median, q1, q3, min,
 max, skew, kurtosis, mean CI; category counts.
@@ -121,6 +122,8 @@ report recomputes. Do not hand-edit a p-value.
 | `charts/*.svg` | charts chosen from the data: box plot per comparison, scatter for the strongest correlations, histogram, missingness bar — SVG, no dependency |
 | `charts.json` | chart manifest with the *reason* each chart type was chosen (图表选择) |
 | `_input_snapshot/` | byte copies of the inputs used |
+| `analysis_spec.json` | declared design, alpha, missing/outlier policy, primary test + reason for every outcome, Holm plan |
+| `descriptive` labels/units | from case `data_dictionary` (label/unit/meaning); unknown units are reported, not guessed |
 
 `result.json` resolution is contract-driven: field names are matched through an
 alias table (`test_results`/`comparisons`/`检验结果` … all resolve) and through

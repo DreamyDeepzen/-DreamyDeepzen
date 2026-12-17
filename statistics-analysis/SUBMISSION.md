@@ -189,3 +189,10 @@ examples/demo-run.sh      确定性校验
 | 无表头 UCI Wine（178×14，`.csv`） | 识别 14 列 / 178 行，自动识别 `col_1` 为 3 组分组变量，产生 11 个组间比较；`_contract.unresolved == []` |
 | 相关性多重比较 | 每个 Pearson/Spearman 记录同时给出原始 `p` 与 `p_holm`，报告说明族大小 |
 | 合成自测（`--self-test`） | PASS（设计推断、契约填充、相关性输出等） |
+
+## 十一、v1.5 增补（数据字典、方法声明与 Welch ANOVA）
+
+1. **数据字典/单位落地**：读取 `data_dictionary`/`dictionary`/`codebook` 等，把每列的 `label`、`unit`、`meaning` 挂到 `descriptive` 并在报告新增“数据字典（label/unit/meaning）”一节；无字典时写 unknown 而不是猜测。
+2. **显式方法声明 `analysis_spec.json`**：记录 design、alpha、缺失/异常/检验选择策略、post-hoc 与相关性族的 Holm 计划、每个 outcome 的主检验及理由；写入 `result.json.analysis_spec`。
+3. **Welch ANOVA**：≥3 组且 Levene 提示方差不齐时，参数型主检验改为 Welch ANOVA（`df1=k-1`，`df2` 近似），并同时报告普通 ANOVA 与 Kruskal-Wallis；两组仍自动选 Welch t。
+4. 本机验证：3 组、方差 1/5/10 的合成数据（每组 n=40）被识别为 `welch_anova`；`analysis_spec` 写入且 `descriptive.<col>.unit` 字段存在；版本号 1.5.0。

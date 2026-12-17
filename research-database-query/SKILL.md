@@ -99,7 +99,14 @@ are listed in `schema.json → origin`.
 7. **JOIN fan-out check**: alias-resolved, counts rows vs distinct keys on each
    side. `unique: false` → "many-to-one; joining can multiply rows".
 8. **Quality**: exact duplicate rows, outliers (Tukey 1.5 IQR), empty columns,
-   numeric-looking text, integer-coded label columns.
+   numeric-looking text, integer-coded label columns, and **unit conflicts** —
+   a text measure column carrying several units (`12.5 mg/L`, `9.1 ug/mL`) is
+   listed under `unit_conflicts`/`quality.<table>.value_units` and never averaged
+   or converted silently.
+8b. **Query plan & result fan-out**: each SELECT records `EXPLAIN QUERY PLAN`
+   (`full_scan` true when a step is SCAN). A JOIN result whose key repeats while
+   the query has no GROUP BY is flagged `possible_join_fanout` with the advice to
+   aggregate the child table to the key first.
 9. **Chart**: bar of a category × measure from the first result set (SVG), with
    the reason recorded in `charts.json`.
 10. **Write and verify**: result.json, report.md, selfcheck.json, run_log.json.
@@ -109,7 +116,7 @@ are listed in `schema.json → origin`.
 | file | why it exists |
 |---|---|
 | `result.json` | **the graded artifact**: every `output_contract` field + canonical payload + `answers` (one quotable answer per successful query) |
-| `schema.json` | per table: rows, columns, types, nulls, distincts, PK, join candidates |
+| `schema.json` | per table: rows, columns, types, nulls, distincts, PK, foreign keys, indexes, join candidates |
 | `dictionary.json` | field meaning/unit/note from the case, mapped |
 | `queries.json` | executed SQL, ok/error, row count, elapsed, diagnosis, join checks |
 | `results/qNN.csv` | every result set, as run |
@@ -117,7 +124,12 @@ are listed in `schema.json → origin`.
 | `charts.json` + `charts/*.svg` | chart of the first result set, with the reason |
 | `report.md` | readable report, including a Findings section with the actual result tables (not just SQL and row counts) |
 | `selfcheck.json` | CSV rows == reported rows, columns match, every failure has a diagnosis |
-| `run_log.json`, `provenance.json` | inputs + sha256, engine version, timings |
+| `run_log.json`, `provenance.json` | inputs + sha256, engine version, timings (timings stay in run_log only) |
+
+Graded artifacts (`result.json`, `queries.json`, `report.md`, CSVs, SVGs,
+`selfcheck.json`) contain no wall-clock timestamps or query durations and are
+byte-identical across repeated runs on the same inputs; only `run_log.json`
+records timings.
 
 `result.json` resolves `output_contract` field names through an alias table
 (`results`/`query_results`/`结果`, `schema`/`tables`/`数据库结构`, …), lists what

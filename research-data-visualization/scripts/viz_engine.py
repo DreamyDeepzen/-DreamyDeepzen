@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
 import charts as CH  # noqa: E402
 
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 SCHEMA = "research-data-visualization/1"
 MAX_LEVELS = 12
 SENTINELS = {"", "na", "n/a", "nan", "null", "none", "nil", "-999", "-9999",
@@ -340,7 +340,43 @@ def extract_design(case, task_md):
         if f and isinstance(f[1], (dict, list)):
             d["dictionary"] = f[1]
             break
+    fr = deep_find(case, ["figure_requests", "figurerequests", "figure_specs",
+                          "chart_requests", "figures_requested"], max_depth=4)
+    if fr and isinstance(fr[1], list):
+        d["figure_requests"] = [r for r in fr[1] if isinstance(r, dict)]
     return d
+
+
+def read_inline(case):
+    """Read an inline table (dataset.rows / list of records) when no file exists."""
+    for key in ("dataset", "data", "table", "records"):
+        f = deep_find(case, [key], max_depth=3)
+        if not f:
+            continue
+        v = f[1]
+        rows = None
+        header = None
+        if isinstance(v, dict):
+            for rk in ("rows", "records", "data"):
+                if isinstance(v.get(rk), list):
+                    rows = v[rk]
+                    break
+            header = v.get("columns") or v.get("header")
+        elif isinstance(v, list):
+            rows = v
+        if not rows or not all(isinstance(r, dict) for r in rows[:5]):
+            continue
+        if not header:
+            header = []
+            for r in rows:
+                for k in r.keys():
+                    if k not in header:
+                        header.append(k)
+        if not header:
+            continue
+        body = [{h: ("" if r.get(h) is None else r.get(h)) for h in header} for r in rows]
+        return {"name": "inline", "rel": "inline", "header": header, "rows": body}
+    return None
 
 
 def dictionary_entry(dictionary, column):
@@ -564,15 +600,22 @@ def setup_style(warnings):
         "axes.spines.top": False, "axes.spines.right": False,
         "axes.grid": True, "grid.alpha": 0.25, "grid.linestyle": ":",
         "lines.linewidth": 1.2, "patch.linewidth": 0.8,
+        "pdf.fonttype": 42, "ps.fonttype": 42, "svg.hashsalt": "viz_engine",
     })
 
 
-def save_fig(fig, outdir, stem, width_in):
+def save_fig(fig, outdir, stem, width_in, dpi=300):
     os.makedirs(outdir, exist_ok=True)
     png = os.path.join(outdir, stem + ".png")
     svg = os.path.join(outdir, stem + ".svg")
-    fig.savefig(png, dpi=300, facecolor="white")
-    fig.savefig(svg, facecolor="white")
+    pdf = os.path.join(outdir, stem + ".pdf")
+    # deterministic metadata where the format allows it; TrueType embedding (42)
+    # keeps text selectable in the PDF and avoids Type 3 font substitution.
+    fig.savefig(png, dpi=dpi, facecolor="white", metadata={"Software": "viz_engine"})
+    fig.savefig(svg, facecolor="white", metadata={"Date": None, "Creator": "viz_engine"})
+    fig.savefig(pdf, format="pdf", facecolor="white",
+                metadata={"CreationDate": None, "ModDate": None,
+                          "Creator": "viz_engine", "Producer": "viz_engine"})
     plt.close(fig)
     dims = None
     try:
@@ -582,18 +625,27 @@ def save_fig(fig, outdir, stem, width_in):
             dims = [int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")]
     except Exception:
         pass
-    return {"png": png, "svg": svg, "dpi": 300, "width_in": width_in, "png_px": dims}
+    return {"png": png, "svg": svg, "pdf": pdf, "dpi": dpi, "width_in": width_in, "png_px": dims}
 
 
 def mpl_boxplot(ax, buckets, palette, annotate_mean=True):
     names = sorted(buckets)
     data = [buckets[n] for n in names]
-    bp = ax.boxplot(data, labels=names, patch_artist=True, widths=0.6,
-                    showmeans=True, meanprops={"marker": "D", "markerfacecolor": "black",
-                                               "markeredgecolor": "black", "markersize": 3},
-                    medianprops={"color": "black", "linewidth": 1.2},
-                    whiskerprops={"linewidth": 0.8}, capprops={"linewidth": 0.8},
-                    flierprops={"marker": "o", "markersize": 2, "alpha": 0.5})
+    try:
+        bp = ax.boxplot(data, tick_labels=names, patch_artist=True, widths=0.6,
+                        showmeans=True, meanprops={"marker": "D", "markerfacecolor": "black",
+                                                   "markeredgecolor": "black", "markersize": 3},
+                        medianprops={"color": "black", "linewidth": 1.2},
+                        whiskerprops={"linewidth": 0.8}, capprops={"linewidth": 0.8},
+                        flierprops={"marker": "o", "markersize": 2, "alpha": 0.5})
+    except TypeError:
+        # matplotlib < 3.9 names the argument labels=; 3.11 removed it.
+        bp = ax.boxplot(data, labels=names, patch_artist=True, widths=0.6,
+                        showmeans=True, meanprops={"marker": "D", "markerfacecolor": "black",
+                                                   "markeredgecolor": "black", "markersize": 3},
+                        medianprops={"color": "black", "linewidth": 1.2},
+                        whiskerprops={"linewidth": 0.8}, capprops={"linewidth": 0.8},
+                        flierprops={"marker": "o", "markersize": 2, "alpha": 0.5})
     for i, patch in enumerate(bp["boxes"]):
         patch.set_facecolor(palette[i % len(palette)])
         patch.set_alpha(0.45)
@@ -713,6 +765,344 @@ def palette_for(k, min_gap=0.06):
     return out
 
 
+def _req_get(req, *keys):
+    for k in keys:
+        if k in req and req[k] not in (None, ""):
+            return req[k]
+    return None
+
+
+def _req_chart(req, types, header, x, y, group):
+    hint = str(_req_get(req, "chart_hint", "chart_type", "chart", "figure_type") or "").lower()
+    purpose = str(_req_get(req, "purpose", "kind", "goal") or "").lower()
+    if any(w in purpose for w in ("count", "frequency", "频数")):
+        return "bar_counts"
+    if any(w in hint for w in ("heat", "corr")):
+        return "heatmap"
+    if any(w in hint for w in ("bar", "柱")):
+        return "bar"
+    if any(w in hint for w in ("box", "箱")):
+        return "box"
+    if any(w in hint for w in ("scatter", "散")):
+        return "scatter"
+    if any(w in hint for w in ("hist", "直方")):
+        return "histogram"
+    if any(w in hint for w in ("line", "折线", "trend", "趋势")):
+        return "line"
+    if any(w in purpose for w in ("heatmap", "correlation structure", "相关矩阵")):
+        return "heatmap"
+    if any(w in purpose for w in ("comparison", "compare", "difference", "比较", "差异")):
+        if y in types and types[y]["kind"] == "numeric":
+            if _req_get(req, "error_bar") in (None, "", "none") and x and x != group \
+                    and types.get(x, {}).get("kind") == "categorical":
+                return "box"
+            return "bar"
+        return "bar_counts"
+    if any(w in purpose for w in ("correlation", "relationship", "association", "相关", "关系")):
+        return "scatter"
+    if any(w in purpose for w in ("distribution", "分布")):
+        return "box" if group else "histogram"
+    if any(w in purpose for w in ("trend", "time", "趋势", "时间")):
+        return "line"
+    if any(w in purpose for w in ("composition", "构成", "比例")):
+        return "bar"
+    if any(w in purpose for w in ("count", "frequency", "频数")):
+        return "bar_counts"
+    if x in types and y in types and types[x]["kind"] == "numeric" and types[y]["kind"] == "numeric":
+        return "scatter"
+    if y in types and types[y]["kind"] == "numeric":
+        return "bar" if (x in types and types[x]["kind"] == "categorical") else "histogram"
+    return "bar_counts"
+
+
+def mpl_bar_error(ax, buckets, palette, error="ci95"):
+    names = sorted(buckets)
+    means, errs = [], []
+    for n in names:
+        xs = buckets[n]
+        m = S.mean(xs)
+        means.append(m)
+        if error == "sd":
+            e = S.sd(xs) if len(xs) > 1 else 0.0
+        elif error == "se":
+            e = (S.sd(xs) / math.sqrt(len(xs))) if len(xs) > 1 else 0.0
+        elif error == "none":
+            e = 0.0
+        else:
+            ci = mean_ci(xs) or [m, m]
+            e = max(m - ci[0], ci[1] - m)
+        errs.append(e)
+    x = list(range(len(names)))
+    ax.bar(x, means, color=[palette[i % len(palette)] for i in range(len(names))],
+           yerr=errs if error != "none" else None, capsize=3, width=0.6,
+           error_kw={"linewidth": 0.9, "ecolor": "black"})
+    ax.set_xticks(x)
+    ax.set_xticklabels(names)
+    for i, n in enumerate(names):
+        ax.text(i, means[i] + (errs[i] if errs[i] else 0), "n=%d" % len(buckets[n]),
+                ha="center", va="bottom", fontsize=7)
+    return {"ci95": "95% CI of the mean (t interval)",
+            "sd": "±1 sample SD", "se": "±1 standard error of the mean",
+            "none": "no error bar"}.get(error or "ci95", "95% CI of the mean")
+
+
+def mpl_heatmap(ax, labels, matrix, title):
+    im = ax.imshow(matrix, cmap="RdBu_r", vmin=-1, vmax=1, aspect="auto")
+    ax.set_xticks(range(len(labels)))
+    ax.set_yticks(range(len(labels)))
+    ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=7)
+    ax.set_yticklabels(labels, fontsize=7)
+    for i in range(len(labels)):
+        for j in range(len(labels)):
+            v = matrix[i][j]
+            if v is not None:
+                ax.text(j, i, "%.2f" % v, ha="center", va="center", fontsize=6)
+    ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04).set_label("Pearson r")
+    ax.set_title(title, fontsize=8, loc="left")
+
+
+def build_request_figures(tables, design, dictionary, output_dir, warnings):
+    """Render explicit figure_requests[] from case.json (matplotlib path)."""
+    if not HAS_MPL:
+        warnings.append("matplotlib unavailable: figure_requests rendered by generic SVG path only")
+        return None
+    reqs = design.get("figure_requests") or []
+    if not reqs:
+        return None
+    rows, header = tables["rows"], tables["header"]
+    types = classify(header, rows)
+    numeric = [h for h in header if types[h]["kind"] == "numeric"]
+    figs, fig_dir = [], os.path.join(output_dir, "figures")
+
+    def disp(col):
+        if not col:
+            return ""
+        e = dictionary_entry(dictionary, col)
+        lab = e.get("label") or e.get("name") or col
+        u = e.get("unit") or e.get("units")
+        return "%s (%s)" % (lab, u) if u else str(lab)
+
+    for i, req in enumerate(reqs):
+        if not isinstance(req, dict):
+            continue
+        try:
+            fid = str(_req_get(req, "figure_id", "id") or "fig%d" % (i + 1))
+            x = _req_get(req, "x", "x_variable", "xvar")
+            y = _req_get(req, "y", "y_variable", "yvar")
+            group = _req_get(req, "group", "color", "hue")
+            variables = _req_get(req, "variables", "columns")
+            if isinstance(variables, list) and variables:
+                if not x and len(variables) >= 1:
+                    x = variables[0]
+                if not y and len(variables) >= 2:
+                    y = variables[1]
+            if not group and design.get("group") in header:
+                group = design.get("group")
+            if x and x not in header:
+                if str(x).lower() in ("group", "分组", "组别"):
+                    x = design.get("group") if design.get("group") in header else None
+                else:
+                    x = None
+            if y and y not in header:
+                y = None
+            if not y:
+                outs = [o for o in (design.get("outcomes") or []) if o in header]
+                if outs:
+                    y = outs[0]
+                elif numeric:
+                    y = numeric[-1]
+            chart = _req_chart(req, types, header, x, y, group)
+            if chart in ("bar", "box") and not x and group in header:
+                x = group
+            if chart == "scatter" and (not x or not y or types.get(x, {}).get("kind") != "numeric"
+                                       or types.get(y, {}).get("kind") != "numeric"):
+                chart = "bar" if (x and types.get(x, {}).get("kind") == "categorical") else "histogram"
+            if chart == "line" and not (x and y):
+                chart = "scatter"
+            w_in = (float(_req_get(req, "width_mm") or 0) / 25.4) if _req_get(req, "width_mm") else 7.0
+            h_in = (float(_req_get(req, "height_mm") or 0) / 25.4) if _req_get(req, "height_mm") \
+                else (3.6 if chart == "heatmap" else 3.0)
+            w_in = min(max(w_in, 2.5), 12.0)
+            h_in = min(max(h_in, 2.0), 12.0)
+            dpi = int(_req_get(req, "dpi") or 300)
+            dpi = max(300, min(dpi, 900))
+            error = str(_req_get(req, "error_bar", "errorbar") or "ci95").lower()
+            err_label = error
+            caption = ""
+            plot_data = None
+            rejected = "pie chart rejected: angle/area encodings distort magnitude"
+
+            if chart in ("bar", "box"):
+                if not (x in header and y in header):
+                    raise ValueError("comparison needs x (group) and y (numeric): %r, %r" % (x, y))
+                buckets = group_values(rows, x, y)
+                if not buckets:
+                    raise ValueError("no numeric observations for %r by %r" % (y, x))
+                fig, ax = plt.subplots(figsize=(w_in, h_in))
+                if chart == "bar":
+                    err_label = mpl_bar_error(ax, buckets, palette_for(max(2, len(buckets))), error)
+                else:
+                    mpl_boxplot(ax, buckets, palette_for(max(2, len(buckets))))
+                ax.set_xlabel(disp(_req_get(req, "x_label")) or disp(x))
+                ax.set_ylabel(disp(_req_get(req, "y_label")) or disp(y))
+                ax.set_title(_req_get(req, "title") or "%s by %s" % (y, x), fontsize=9, loc="left")
+                plot_data = group_plot_data(buckets, "bar_mean_ci" if chart == "bar" else "box")
+                if chart == "bar":
+                    for rec in plot_data:
+                        rec["error_type"] = error
+                caption = ("Figure %d (%s). %s by %s: n = %s. Bars show the mean; %s." % (
+                    i + 1, fid, disp(y), disp(x),
+                    ", ".join("%s=%d" % (k, len(v)) for k, v in sorted(buckets.items())),
+                    err_label if chart == "bar" else "boxes: quartiles, whiskers 1.5×IQR, diamond: mean"))
+            elif chart == "histogram":
+                if y not in header:
+                    raise ValueError("histogram needs y: %r" % y)
+                xs = [num(r.get(y)) for r in rows]
+                xs = [v for v in xs if v is not None]
+                if not xs:
+                    raise ValueError("no numeric values for %r" % y)
+                fig, ax = plt.subplots(figsize=(w_in, h_in))
+                mpl_hist(ax, xs, palette_for(2)[0])
+                ax.set_xlabel(disp(_req_get(req, "x_label")) or disp(y))
+                ax.set_ylabel("count")
+                ax.set_title(_req_get(req, "title") or "Distribution of %s" % y, fontsize=9, loc="left")
+                plot_data = [{"n": len(xs), "mean": S.mean(xs),
+                              "sd": S.sd(xs) if len(xs) > 1 else 0.0,
+                              "median": S.median(xs), "q1": S.quantile(xs, 0.25),
+                              "q3": S.quantile(xs, 0.75)}]
+                caption = "Figure %d (%s). Distribution of %s (n=%d)." % (i + 1, fid, disp(y), len(xs))
+            elif chart == "scatter":
+                if not (x in header and y in header):
+                    raise ValueError("scatter needs x and y")
+                fig, ax = plt.subplots(figsize=(w_in, h_in))
+                pts = []
+                if group in header:
+                    groups = {}
+                    for r in rows:
+                        g = str(r.get(group, "")).strip()
+                        xv, yv = num(r.get(x)), num(r.get(y))
+                        if xv is None or yv is None or g == "":
+                            continue
+                        groups.setdefault(g, []).append((xv, yv))
+                    pal = palette_for(max(2, len(groups)))
+                    for gi, (gname, gpts) in enumerate(sorted(groups.items())):
+                        ax.scatter([p[0] for p in gpts], [p[1] for p in gpts], s=8,
+                                   color=pal[gi % len(pal)], alpha=0.6, linewidths=0, label=gname)
+                        pts.extend(gpts)
+                    if groups:
+                        ax.legend(frameon=False, fontsize=7)
+                else:
+                    pts = [(num(r.get(x)), num(r.get(y))) for r in rows]
+                    pts = [(a, b) for a, b in pts if a is not None and b is not None]
+                    if pts:
+                        mpl_scatter(ax, [p[0] for p in pts], [p[1] for p in pts],
+                                    palette_for(2)[0],
+                                    fit=(_req_get(req, "fit", "fit_group") is not False))
+                if not pts:
+                    plt.close(fig)
+                    raise ValueError("no numeric pairs for %r vs %r" % (x, y))
+                ax.set_xlabel(disp(_req_get(req, "x_label")) or disp(x))
+                ax.set_ylabel(disp(_req_get(req, "y_label")) or disp(y))
+                ax.set_title(_req_get(req, "title") or "%s vs %s" % (y, x), fontsize=9, loc="left")
+                pr = S.pearsonr([p[0] for p in pts], [p[1] for p in pts]) or {}
+                plot_data = [{"x": x, "y": y, "n": len(pts),
+                              "pearson_r": pr.get("r"), "pearson_p": pr.get("p")}]
+                caption = "Figure %d (%s). %s vs %s (n=%d, Pearson r=%s)." % (
+                    i + 1, fid, disp(y), disp(x), len(pts),
+                    ("%.2f" % pr["r"]) if pr.get("r") is not None else "NA")
+            elif chart == "line":
+                if not (x in header and y in header):
+                    raise ValueError("line needs x and y")
+                pts = [(r.get(x), num(r.get(y))) for r in rows]
+                pts = [(a, b) for a, b in pts if b is not None]
+                if not pts:
+                    raise ValueError("no points for line")
+                pts.sort(key=lambda p: str(p[0]))
+                fig, ax = plt.subplots(figsize=(w_in, h_in))
+                ax.plot([str(p[0]) for p in pts], [p[1] for p in pts],
+                        color=palette_for(2)[0], marker="o", markersize=2.5, linewidth=1.1)
+                ax.tick_params(axis="x", labelrotation=30)
+                ax.set_xlabel(disp(_req_get(req, "x_label")) or disp(x))
+                ax.set_ylabel(disp(_req_get(req, "y_label")) or disp(y))
+                ax.set_title(_req_get(req, "title") or "%s over %s" % (y, x), fontsize=8, loc="left")
+                plot_data = [{"x": x, "y": y, "n": len(pts)}]
+                caption = "Figure %d (%s). %s over %s (n=%d, ordered by x)." % (
+                    i + 1, fid, disp(y), disp(x), len(pts))
+            elif chart == "heatmap":
+                cols = numeric[:10]
+                if len(cols) < 2:
+                    raise ValueError("heatmap needs >=2 numeric columns")
+                mat = []
+                for a in cols:
+                    rowvals = []
+                    for b in cols:
+                        va = [num(r.get(a)) for r in rows]
+                        vb = [num(r.get(b)) for r in rows]
+                        pairs = [(u, v) for u, v in zip(va, vb) if u is not None and v is not None]
+                        if len(pairs) < 4:
+                            rowvals.append(None)
+                        else:
+                            pr = S.pearsonr([p[0] for p in pairs], [p[1] for p in pairs]) or {}
+                            rowvals.append(pr.get("r"))
+                    mat.append(rowvals)
+                fig, ax = plt.subplots(figsize=(max(w_in, 1.1 * len(cols) + 1.0), h_in))
+                mpl_heatmap(ax, cols, [[v if v is not None else 0.0 for v in row] for row in mat],
+                            _req_get(req, "title") or "Correlation heatmap")
+                plot_data = [{"labels": cols, "matrix": mat, "n": len(rows)}]
+                caption = "Figure %d (%s). Pearson correlation heatmap of %s; scale fixed [-1,1], n=%d." % (
+                    i + 1, fid, ", ".join(cols), len(rows))
+            else:  # bar_counts
+                if not x or x not in header:
+                    x = group if group in header else (header[0] if header else None)
+                if not x:
+                    raise ValueError("bar_counts needs a categorical column")
+                counts = {}
+                for r in rows:
+                    v = str(r.get(x, "")).strip()
+                    if v != "":
+                        counts[v] = counts.get(v, 0) + 1
+                if not counts:
+                    raise ValueError("no categories for %r" % x)
+                labels = sorted(counts)
+                pal = palette_for(max(2, len(labels)))
+                fig, ax = plt.subplots(figsize=(w_in, h_in))
+                ax.bar(range(len(labels)), [counts[k] for k in labels],
+                       color=[pal[i % len(pal)] for i in range(len(labels))])
+                ax.set_xticks(range(len(labels)))
+                ax.set_xticklabels(labels)
+                ax.set_xlabel(disp(_req_get(req, "x_label")) or disp(x))
+                ax.set_ylabel(_req_get(req, "y_label") or "count")
+                ax.set_title(_req_get(req, "title") or "Counts of %s" % x, fontsize=9, loc="left")
+                plot_data = [{"category": k, "count": counts[k]} for k in labels]
+                caption = "Figure %d (%s). Counts of %s (n=%d)." % (i + 1, fid, disp(x), len(rows))
+
+            fig.tight_layout()
+            saved = save_fig(fig, fig_dir, "req%02d_%s" % (i + 1, safe(fid)), w_in, dpi=dpi)
+            figs.append({
+                "figure_id": fid, "file": os.path.basename(saved["png"]),
+                "svg": os.path.basename(saved["svg"]), "pdf": os.path.basename(saved["pdf"]),
+                "path_png": saved["png"], "path_svg": saved["svg"], "path_pdf": saved["pdf"],
+                "chart": chart, "purpose": str(_req_get(req, "purpose", "kind") or chart),
+                "reason": "explicit figure_requests[%d]: %s" % (i, _req_get(req, "chart_hint") or chart),
+                "rejected_alternatives": rejected, "source": tables["rel"],
+                "caption": caption, "dpi": saved["dpi"], "width_in": saved["width_in"],
+                "png_px": saved["png_px"], "width_mm": round(w_in * 25.4, 1),
+                "height_mm": round(h_in * 25.4, 1), "renderer": "matplotlib",
+                "plot_data": plot_data, "request": req,
+                "requested_formats": _req_get(req, "formats", "format"),
+                "format_gaps": [], "panel": _req_get(req, "panel"),
+                "data_to_visual": {"x": x, "y": y, "group": group},
+                "palette": "Okabe-Ito (colour-blind safe)",
+            })
+        except Exception as exc:
+            warnings.append("figure_request %d failed: %s" % (i + 1, exc))
+    if not figs:
+        return None
+    return {"figures": figs, "types": types,
+            "group": design.get("group") if design.get("group") in header else None,
+            "outcomes": design.get("outcomes") or []}
+
+
 def build_figures(tables, design, dictionary, output_dir, warnings):
     if not HAS_MPL:
         return build_figures_svg(tables, design, dictionary, output_dir, warnings)
@@ -775,8 +1165,9 @@ def build_figures(tables, design, dictionary, output_dir, warnings):
         saved = save_fig(fig, fig_dir, "fig1_group_comparison", 7.0)
         figs.append({
             "file": os.path.basename(saved["png"]), "svg": os.path.basename(saved["svg"]),
+                     "pdf": os.path.basename(saved["pdf"]),
             "chart": "box" if group_levels and any(p["chart"] == "box" for p in panels) else "bar_mean_ci",
-            "path_png": saved["png"], "path_svg": saved["svg"], "dpi": saved["dpi"],
+            "path_png": saved["png"], "path_svg": saved["svg"], "path_pdf": saved["pdf"], "dpi": saved["dpi"],
             "width_in": saved["width_in"], "png_px": saved["png_px"],
             "panels": panels, "stats": stats_out, "group": group, "source": tables["rel"],
             "reason": first_reason, "rejected_alternatives": first_rejected,
@@ -806,7 +1197,8 @@ def build_figures(tables, design, dictionary, output_dir, warnings):
         fig.tight_layout()
         saved = save_fig(fig, fig_dir, "fig1_distributions", 7.0)
         figs.append({"file": os.path.basename(saved["png"]), "svg": os.path.basename(saved["svg"]),
-                     "chart": "histogram", "path_png": saved["png"], "path_svg": saved["svg"],
+                     "pdf": os.path.basename(saved["pdf"]),
+                     "chart": "histogram", "path_png": saved["png"], "path_svg": saved["svg"], "path_pdf": saved["pdf"],
                      "dpi": saved["dpi"], "width_in": saved["width_in"], "png_px": saved["png_px"],
                      "panels": panels, "source": tables["rel"],
                      "reason": "one numeric variable per panel: shape, skew and gaps are the subject",
@@ -842,7 +1234,8 @@ def build_figures(tables, design, dictionary, output_dir, warnings):
             fig.tight_layout()
             saved = save_fig(fig, fig_dir, "fig2_correlation", 3.6)
             figs.append({"file": os.path.basename(saved["png"]), "svg": os.path.basename(saved["svg"]),
-                         "chart": "scatter", "path_png": saved["png"], "path_svg": saved["svg"],
+                     "pdf": os.path.basename(saved["pdf"]),
+                         "chart": "scatter", "path_png": saved["png"], "path_svg": saved["svg"], "path_pdf": saved["pdf"],
                          "dpi": saved["dpi"], "width_in": saved["width_in"], "png_px": saved["png_px"],
                          "x": xcol, "y": ycol, "pearson": r, "n": len(pts), "source": tables["rel"],
                          "reason": "two numeric variables: points show the joint distribution; the line is "
@@ -871,7 +1264,8 @@ def build_figures(tables, design, dictionary, output_dir, warnings):
             fig.tight_layout()
             saved = save_fig(fig, fig_dir, "fig3_timeseries", 7.0)
             figs.append({"file": os.path.basename(saved["png"]), "svg": os.path.basename(saved["svg"]),
-                         "chart": "line", "path_png": saved["png"], "path_svg": saved["svg"],
+                     "pdf": os.path.basename(saved["pdf"]),
+                         "chart": "line", "path_png": saved["png"], "path_svg": saved["svg"], "path_pdf": saved["pdf"],
                          "dpi": saved["dpi"], "width_in": saved["width_in"], "png_px": saved["png_px"],
                          "x": tcol, "y": ycol, "n": len(pts), "source": tables["rel"],
                          "reason": "time series: the x axis is ordered in time; a line shows continuity",
@@ -903,7 +1297,8 @@ def build_figures(tables, design, dictionary, output_dir, warnings):
             fig.tight_layout()
             saved = save_fig(fig, fig_dir, "fig4_category_counts", 3.6)
             figs.append({"file": os.path.basename(saved["png"]), "svg": os.path.basename(saved["svg"]),
-                         "chart": "bar_counts", "path_png": saved["png"], "path_svg": saved["svg"],
+                     "pdf": os.path.basename(saved["pdf"]),
+                         "chart": "bar_counts", "path_png": saved["png"], "path_svg": saved["svg"], "path_pdf": saved["pdf"],
                          "dpi": saved["dpi"], "width_in": saved["width_in"], "png_px": saved["png_px"],
                          "x": c, "y": "count", "labels": labels, "values": vals,
                          "source": tables["rel"],
@@ -1099,13 +1494,15 @@ def check_figures(figs, output_dir, buckets_check):
             continue
         ck("png_exists:%s" % stem, bool(png) and os.path.exists(png), png)
         ck("svg_exists:%s" % stem, bool(svg) and os.path.exists(svg), svg)
+        pdf = os.path.join(output_dir, f.get("path_pdf", "")) if f.get("path_pdf") else ""
+        ck("pdf_exists:%s" % stem, bool(pdf) and os.path.exists(pdf), pdf)
         if png and os.path.exists(png):
             ck("png_nonempty:%s" % stem, os.path.getsize(png) > 2000, str(os.path.getsize(png)))
         if svg and os.path.exists(svg):
             head = open(svg, "rb").read(400)
             ck("svg_has_dimensions:%s" % stem, b"width" in head and b"height" in head, head[:60].decode("latin-1", "replace"))
         ck("dpi_ge_300:%s" % stem, (f.get("dpi") or 0) >= 300, str(f.get("dpi")))
-        ck("width_fits_column:%s" % stem, f.get("width_in") in (3.5, 3.6, 7.0, 7.1),
+        ck("width_fits_column:%s" % stem, 2.5 <= (f.get("width_in") or 0) <= 7.5,
            str(f.get("width_in")))
         ck("caption_present:%s" % stem, bool(f.get("caption")), "")
     # recompute the plotted group means and compare with the manifest
@@ -1235,7 +1632,10 @@ def run(input_dir, output_dir, work_dir, quiet):
             errors.append({"stage": "read", "file": rel, "error": repr(exc)})
     tables = [t for t in tables if t.get("header")]
 
-    tables = [t for t in tables if t.get("header")]
+    if not tables:
+        inline = read_inline(case)
+        if inline:
+            tables.append(inline)
     if not tables:
         warnings.append("no readable table found")
     first = tables[0] if tables else {"header": [], "rows": [], "rel": "-", "name": "-"}
@@ -1246,11 +1646,14 @@ def run(input_dir, output_dir, work_dir, quiet):
 
     built = {"figures": [], "types": {}, "group": None, "outcomes": []}
     if tables:
-        built = build_figures(first, design, design.get("dictionary") or {}, output_dir, warnings)
+        built = build_request_figures(first, design, design.get("dictionary") or {},
+                                     output_dir, warnings)
+        if not built:
+            built = build_figures(first, design, design.get("dictionary") or {}, output_dir, warnings)
     figs = built["figures"]
     # manifest paths are relative to the output directory (absolute if outside it)
     for f in figs:
-        for k in ("path_png", "path_svg"):
+        for k in ("path_png", "path_svg", "path_pdf"):
             if f.get(k):
                 try:
                     f[k] = os.path.relpath(os.path.abspath(f[k]), os.path.abspath(output_dir)).replace("\\", "/")
@@ -1280,7 +1683,7 @@ def run(input_dir, output_dir, work_dir, quiet):
     write_json(os.path.join(output_dir, "figures.json"), figs)
     artefacts["figures.json"] = sha256_file(os.path.join(output_dir, "figures.json"))
     for f in figs:
-        for k in ("path_png", "path_svg"):
+        for k in ("path_png", "path_svg", "path_pdf"):
             p = os.path.join(output_dir, f.get(k, ""))
             if f.get(k) and os.path.exists(p):
                 artefacts[f[k].replace("\\", "/")] = sha256_file(p)
@@ -1353,13 +1756,21 @@ def run(input_dir, output_dir, work_dir, quiet):
         "chart_choices": [{"file": f.get("file"), "chart": f.get("chart"),
                            "reason": f.get("reason"),
                            "rejected_alternatives": f.get("rejected_alternatives")} for f in figs],
+        "figure_requests": design.get("figure_requests") or [],
+        "data_to_visual_map": [dict(f.get("data_to_visual") or {},
+                                    figure=f.get("file"), figure_id=f.get("figure_id"))
+                               for f in figs if f.get("data_to_visual")],
+        "format_gaps": [{"figure": f.get("file"), "missing": f.get("format_gaps")}
+                        for f in figs if f.get("format_gaps")],
         "data_summary": {"n_rows": len(rows), "n_fields": len(header),
                          "types": {h: types[h]["kind"] for h in header}},
         "quality": quality,
         "charts": figs,
-        "export": {"formats": ["png@300dpi", "svg"] if HAS_MPL else ["svg"],
+        "export": {"formats": ["pdf", "png@300dpi", "svg"] if HAS_MPL else ["svg"],
                    "matplotlib_available": HAS_MPL,
-                   "figures": [{"file": f.get("file"), "dpi": f.get("dpi")} for f in figs]},
+                   "pdf_fonttype": "TrueType (42)" if HAS_MPL else None,
+                   "figures": [{"file": f.get("file"), "dpi": f.get("dpi"),
+                                "pdf": f.get("pdf")} for f in figs]},
         "checks": checks,
         "provenance": {"inputs": inputs, "engine": {"version": VERSION}},
         "uncertainty": ([{"question": w} for w in warnings if w]

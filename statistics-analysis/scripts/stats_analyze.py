@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import statlib as S  # noqa: E402
 import charts as CH  # noqa: E402
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SCHEMA = "statistical-analysis/1"
 ALPHA = 0.05
 POLICY = {
@@ -495,7 +495,36 @@ def extract_design(case, task_md):
         if f:
             d["contract_path"], d["contract"] = f[0], f[1]
             break
+    for key in ("data_dictionary", "dictionary", "field_dictionary", "codebook",
+                "variables", "数据字典", "字段说明"):
+        f = deep_find(case, [key], max_depth=5)
+        if f and isinstance(f[1], (dict, list)):
+            d["dictionary"] = f[1]
+            break
     return d
+
+
+def field_dict_entry(dictionary, column):
+    """Look up a column in a dict/list data_dictionary; returns {label, unit, desc}."""
+    if isinstance(dictionary, dict):
+        for k, v in dictionary.items():
+            if str(k).lower() == str(column).lower():
+                if isinstance(v, dict):
+                    return v
+                if isinstance(v, str):
+                    return {"desc": v}
+        for k, v in dictionary.items():
+            if isinstance(v, dict):
+                nm = v.get("name") or v.get("field") or v.get("column")
+                if nm and str(nm).lower() == str(column).lower():
+                    return v
+    elif isinstance(dictionary, list):
+        for e in dictionary:
+            if isinstance(e, dict):
+                nm = e.get("name") or e.get("field") or e.get("column")
+                if nm and str(nm).lower() == str(column).lower():
+                    return e
+    return {}
 
 
 def infer_design(header, types, design):
@@ -670,12 +699,15 @@ def compare_many(groups, primary, alpha=ALPHA):
     names = list(groups)
     arrays = [groups[n] for n in names]
     an = S.anova_oneway(arrays)
+    wa = S.welch_anova(arrays)
     kw = S.kruskal(arrays)
     out = {"groups": {n: {"n": len(groups[n]), "mean": S.mean(groups[n]), "sd": S.sd(groups[n])}
                       for n in names},
-           "anova": an, "kruskal_wallis": kw}
+           "anova": an, "welch_anova": wa, "kruskal_wallis": kw}
     if primary == "anova":
         out["primary_test"] = {"name": "one-way ANOVA", **(an or {})}
+    elif primary == "welch_anova":
+        out["primary_test"] = {"name": "Welch ANOVA", **(wa or {})}
     else:
         out["primary_test"] = {"name": "Kruskal-Wallis H", **(kw or {})}
     if an:
@@ -735,6 +767,8 @@ def choose_primary(test_kind, buckets, normal, hom, n_min, alpha):
         reason = "parametric primary (n >= 30 or normality not rejected)"
     if test_kind == "two":
         return ("mann_whitney_u" if rank_primary else "welch_t"), reason
+    if not rank_primary and (hom is not None and hom < alpha):
+        return "welch_anova", reason + "; variance heterogeneity: Welch ANOVA is primary"
     return ("kruskal_wallis" if rank_primary else "anova"), reason
 
 
@@ -1000,7 +1034,7 @@ def choose_comparisons(rows, header, types, design, alpha):
         else:
             primary, why = choose_primary("k", buckets, normal, lev_p, n_min, alpha)
             detail = compare_many(buckets, primary, alpha)
-            alt = "kruskal_wallis" if primary == "anova" else "anova"
+            alt = "kruskal_wallis" if primary in ("anova", "welch_anova") else "anova"
             detail["alternative_test"] = (
                 {"name": "Kruskal-Wallis H", **(detail["kruskal_wallis"] or {})}
                 if alt == "kruskal_wallis" else {"name": "one-way ANOVA", **(detail["anova"] or {})})
@@ -1346,6 +1380,11 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
         header, rows, name = t["header"], t["rows"], t["name"]
         types = classify_columns(header, rows)
         desc = describe(rows, header, types)
+        for h in desc:
+            de = field_dict_entry(design.get("dictionary") or {}, h)
+            desc[h]["label"] = de.get("label") or de.get("name") or h
+            desc[h]["unit"] = de.get("unit") or de.get("units")
+            desc[h]["meaning"] = de.get("desc") or de.get("description") or de.get("meaning")
         all_descriptive[name] = desc
         group, outcomes, comps = choose_comparisons(rows, header, types, design, alpha)
         for c in comps:
@@ -1413,6 +1452,29 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
                           "n_columns": len(header), "types": types,
                           "group_variable": group, "outcome_variables": outcomes,
                           "n_comparisons": len(comps)})
+
+    # ---- explicit analysis spec (method declarations and boundaries) ---------
+    method_spec = {
+        "schema": "stats-analysis-spec/1",
+        "case_id": (case.get("case_id") if isinstance(case, dict) else None) or "case",
+        "design": {k: v for k, v in design.items() if k not in ("contract",)},
+        "alpha": alpha,
+        "missing_policy": "pairwise complete observations per analysis; never imputed",
+        "outlier_policy": "Tukey 1.5 IQR flagged; tests use all observations unless stated",
+        "normality_policy": "D'Agostino-Pearson per group (n>=20); rank-based primary when n<20 or (rejected and n<30)",
+        "variance_policy": "Levene median-centred; Welch t / Welch ANOVA when variance heterogeneity is detected",
+        "multiple_comparisons": {"posthoc": "Holm", "correlation_scan": "Holm"},
+        "planned_tests": [
+            {"table": c.get("table"), "outcome": c.get("outcome"), "group": c.get("group"),
+             "primary": c.get("primary") or c.get("primary_test"),
+             "reason": c.get("primary_reason") or c.get("reason")}
+            for c in all_comparisons],
+        "correlation_plan": {"scan": "all numeric pairs", "family_correction": "Holm"},
+        "regression": {"requested": bool(all_reg),
+                       "trigger": "keyword (regression/影响/factors/association) or explicit predictors"},
+    }
+    write_json(os.path.join(output_dir, "analysis_spec.json"), method_spec)
+    artefacts["analysis_spec.json"] = sha256_file(os.path.join(output_dir, "analysis_spec.json"))
 
     # ---- self check: recompute what we claim ---------------------------------
     checks = []
@@ -1521,6 +1583,18 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
         L.append("- **%s** — %d rows × %d columns; group variable: %s; outcomes: %s" % (
             t["name"], t["n_rows"], t["n_columns"], t["group_variable"],
             ", ".join(t["outcome_variables"]) or "-"))
+    L.append("")
+    L.append("## 2b. Data dictionary (label / unit / meaning)\n")
+    any_dict = False
+    for tname, desc in all_descriptive.items():
+        for f, d in desc.items():
+            if d.get("unit") or d.get("meaning") or (d.get("label") and d.get("label") != f):
+                any_dict = True
+                L.append("- **%s.%s** — label: %s; unit: %s; meaning: %s" % (
+                    tname, f, d.get("label") or f, d.get("unit") or "unknown",
+                    d.get("meaning") or "not given"))
+    if not any_dict:
+        L.append("- No data dictionary entry found; units are reported as unknown rather than guessed.")
     L.append("")
     L.append("## 3. Assumption checks and test selection\n")
     L.append("Policy: normality is checked per group with D'Agostino-Pearson (n ≥ 20); "
@@ -1652,6 +1726,8 @@ def run(input_dir, output_dir, work_dir, alpha_override, quiet):
         "interpretation": [{"table": c.get("table"), "outcome": c.get("outcome"), "group": c.get("group"),
                             "text": c.get("text", []), "caveats": c.get("caveats", [])}
                            for c in all_comparisons],
+        "analysis_spec": method_spec,
+        "data_dictionary": design.get("dictionary") or {},
         "methods": {"policy": "see report.md section 3", "per_comparison": all_methods(),
                     "alpha": alpha, "correction": "Holm"},
         "uncertainty": ([{"question": "missing values in an analysed pair were dropped, not imputed",

@@ -1,4 +1,4 @@
-﻿# SUBMISSION — 科研数据库查询与分析
+# SUBMISSION — 科研数据库查询与分析
 
 > 本提交只含文本文件（示例数据为 CSV），不含账号凭证或 API Key。文中数字均可用包内脚本重跑；不声称平台评分。
 
@@ -125,4 +125,22 @@ examples/demo-run.sh          运行 + 确定性校验
 - SELECT 因表名/列名写错或列歧义失败时，引擎按诊断给出的最近候选做**一次保守修复**并验证；成功则记录 `queries.json.repair = {original_sql, sql, note}` 与 `sql_ran`，原始错误保留在 `original_error`，报告中标注“auto-repaired”。
 - 修复仅限标识符层面的候选替换，不执行 SQL 生成、不改写数据、不做多语句；无法验证的候选不采用，失败仍带完整诊断进入 `diagnostics`。
 - 这让“SQL 报错后定位并自修复”从诊断升级为可复核的闭环；失败的查询不会被静默替换成猜测的数值。
+
+## 八、v1.3 增补（单位冲突、查询计划与结果级扇出）
+
+1. **单位冲突检测**：文本型数值列中扫描“数值+单位”单元（如 `12.5 mg/L`、`9.1 ug/mL`），输出 `value_units`；一列出现 ≥2 种单位时记 `unit_conflicts`，明确提示不要平均或静默换算。
+2. **结果级 fan-out**：JOIN 结果键重复且查询无 GROUP BY 时标 `possible_join_fanout`；若连接键未进结果列，则回退使用基表 many-to-one 证据并给出“先按父键聚合子表再 JOIN”的建议。
+3. **查询计划**：每条 SELECT 记录 `EXPLAIN QUERY PLAN`（`full_scan=true` 表示 SCAN）。
+4. **完整 schema**：SQLite 表/视图现在同时记录主键、外键、索引与列；此前主键读取有 bug（已修）。
+5. **确定性交付**：`elapsed_ms` 移出 queries.json/result.json，仅保留在 `run_log.json`；报告去掉生成时间。评分产物同一输入重复运行字节一致。
+
+## 九、v1.3 本机验证
+
+| 验证 | 结果 |
+|---|---|
+| 同一 tiny_case 连续两次运行 `result.json` | sha256 相同（deterministic=true） |
+| 含 `12.5 mg/L` 与 `9.1 ug/mL` 的文本数值列 | `unit_conflicts` 报出 2 种单位 |
+| 含外键/索引的 SQLite | `schema.foreign_keys`、`schema.indexes` 均非空 |
+| JOIN `child(pid)` → `parent(id)`（pid 非唯一） | 结果级 `fanout_warnings` 报 `possible_join_fanout`，`full_scan=true` |
+| `stress_test.py` | 15/15 通过（含可修复/不可修复错名） |
 

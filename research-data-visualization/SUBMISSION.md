@@ -135,3 +135,16 @@ examples/demo-run.sh         运行 + 确定性校验
 5. `case.json` 显式指定的 `chart`（柱状图/箱线图）在数据形态允许时会被采用，理由中记录“explicitly requested”（此前虽读取但未生效）。
 6. 无表头的全数字 CSV（如 UCI `.data` 另存为 `.csv`）不再把首行当表头，自动命名为 `col_1…`。
 7. 分组图的 `figures.json` 增加 `plot_data`：每个组实际绘制的 n、mean、sd、median、q1/q3、95% CI 与 error-bar 数值，图上每个元素都能回查（结果可核验性）。
+
+## 七、v1.2 增补（结构化请求与期刊导出）
+
+1. **支持 `case.json.figure_requests[]`**：逐条按请求的 `x`/`y`/`group`/`chart_hint`/`error_bar`/`width_mm`/`height_mm`/`dpi`/标签/标题渲染；支持 purpose 与 chart_hint，图型含 bar、box、scatter、histogram、line、heatmap（Pearson r，色标固定 [-1,1]）、bar_counts。渲染失败逐条记入 `uncertainty`，其余继续。
+2. **PDF 导出**：matplotlib 可用时每图交付 PDF（TrueType 嵌入，`pdf.fonttype=42`）+ PNG（300–900 dpi）+ SVG；并设置确定性元数据（SVG/PDF 不写日期）。
+3. **内联数据**：`case.json` 里 `dataset.rows` 一类内联表在无文件时也能被读取。
+4. **可核验映射**：`result.json` 增加 `data_to_visual_map`、`format_gaps`、`figure_requests` 回显；图记录含 `figure_id`、`plot_data`、请求原样。
+5. 版本号 1.2.0。
+
+## 八、v1.2 验证
+
+- 用 matplotlib 3.11.2 本地验证：含 6 个 `figure_requests` 的用例产出 6 图（bar / box / scatter / heatmap / line / bar_counts），每图 PDF+PNG+SVG，自检 0 失败；并修复 `ax.boxplot(labels=...)` 在 matplotlib ≥3.11 被 `tick_labels` 取代的兼容问题（旧版走 labels 回退）。
+- 无 matplotlib 时自测与 11 个压力场景仍全部通过；`export.formats` 明确写 `["svg"]` 并给出 `matplotlib_available=false`。
