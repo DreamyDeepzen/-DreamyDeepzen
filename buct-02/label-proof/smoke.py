@@ -22,3 +22,27 @@ def tests(i,root):
     print('PASS',i,flush=True)
 
 if __name__=='__main__':tests(1,Path(__file__).parent)
+
+def test_alpha():
+    import tempfile
+    from art import run
+    with tempfile.TemporaryDirectory() as folder:
+        root=Path(folder)
+        original=Image.new('RGBA',(12,10),(80,70,60,0))
+        original.putpixel((4,4),(9,8,7,255))
+        original.save(root/'a.png')
+        edited=original.copy()
+        for pt in [(4,4),(5,5),(9,8)]:
+            edited.putpixel(pt,(10,20,30,255))
+        edited.save(root/'b.png')
+        data=dict(original=root/'a.png',edited=root/'b.png',language='zh',
+                  protected_boxes=[[4,4,5,5]],labels=[dict(text='字',box=[2,2,8,8])])
+        report=run(data,root)
+        expected=original.copy()
+        expected.putpixel((5,5),(10,20,30,255))
+        with Image.open(root/'corrected.png') as output:
+            assert output.mode=='RGBA' and output.tobytes()==expected.tobytes()
+        assert report['outside_difference'] is None
+        assert report['model_drift_bbox']==(4,4,10,9)
+        print('PASS alpha, protected arrow, RGB-only drift and outside pixels')
+if __name__=='__main__':test_alpha()
