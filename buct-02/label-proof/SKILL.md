@@ -23,3 +23,6 @@ description: 用于文字修正与中英双语排版。让标签替换不伤及�
 建立逐项 old、target、language、box、protected、observed 台账。先锁定表达式、希腊字母、上下标、负号、连字符、单位和英文大小写。按标注 ID 对齐，检查重复、漏改和多改；不得用目标串直接充当 OCR 结果。双语两版从同一底图独立生成，用最终导出文件逆向核对区域外差异和文字边缘。
 
 使用 Python 3.10+。在 Skill 根目录运行 python check_delivery.py /input/case.json /app/output 后接题目要求的实际相对文件名，输出可重算的文件大小与 SHA256 到标准输出。检查 case_id、常见 JSON Schema 的 required、properties、items 和基本类型、重复键、非有限数、空文件以及 Office 压缩包完整性。自由文本合同、科学含义、版式和非标准字段须逐项人工或由 Agent 复核。检查不通过时先定位出错步骤，在工作区修复再导出。勿把自测用例放入正式输出。
+
+### 透明底图及框内保护
+原图含透明度时使用同尺寸 RGBA 编辑图。若编辑器返回已铺底的 RGB，先在工作区恢复并核对透明边缘。plan.json 可加顶层 protected_boxes（半开像素矩形数组），在标签框内外都按原图逐像素还原箭头、比例尺等区域。保护区与文字冲突时先调整排版，避免恢复时截断文字。回读 corrected.png，核对 audit.json 的 mode 和 outside_difference，再放到黑白两种背景检查边缘。脚本不自动分割复杂曲线，也不验证印刷色彩配置。
