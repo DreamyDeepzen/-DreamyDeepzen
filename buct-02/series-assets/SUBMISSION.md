@@ -14,3 +14,6 @@
 
 ### 交付校验示例
 运行 python check_delivery.py --test。合成输入覆盖合法数值零、缺键、嵌套类型错误、案例 ID 不符、JSON 重复键和 NaN。通过时打印 PASS contract。它验证交付结构，科学结论与视觉质量仍需单独审查。
+
+### 本版验证范围
+python test_reuse.py 用两张自制 SVG 核验相同素材并检测同色异形、连线反向和断链。reuse.py 检查显式 XML 和属性，不能自动判读遮挡或科学含义。

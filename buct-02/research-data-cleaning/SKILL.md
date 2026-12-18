@@ -10,6 +10,9 @@ Turn a dirty research table plus its dictionary and cleaning workorder into
 report whose numbers provably match (a), and (d) `result.json` shaped by the
 case's own output contract.
 
+## 执行前先选路径
+先从字典和工单抄录主键、指标、源单位、目标单位、缺失标记及范围。聚合值不当个体观测，不做插补。先在工作区复核键与单位，再跑完整脚本。按同一指标核对输出数和每个原始值的去向；同一行多个原因只在主计数中计一次。没有明确主键时不删行。缺键保留并待核，主键含分隔符时用元组核对。单位列在各行不一致时，先按指标、源单位分组转换至工单约定单位，保留原值与映射，避免整列二次转换。ppm、ppb 缺少介质或密度依据时不按 mg/L 换算。温差不加绝对温标偏移。列级换算示例和逆算见 scripts/roundtrip.py。遇到上下限、±、脚注，分别保留比较符、中心值、误差和来源，不把清洗表的中心值当作完整证据。
+
 ## When to use this
 
 Use it when **any** of these are true:
@@ -151,7 +154,7 @@ so it renders in any browser and does not depend on matplotlib being installed.
 | a measured column is mostly `ND`, does it stay numeric? | yes — one real number is enough; only a column with **zero** numeric cells becomes text |
 | integer sample ids got flagged as outliers | it was not recognised as a key; set `key: true` on it (key columns are never treated as measurements) |
 | everything flagged as an outlier | a near-constant column; the engine already requires a minimum relative effect (`anomaly.min_relative_effect`). If it still fires, the limits in the dictionary are in a different unit |
-| duplicate groups look wrong | the primary key fell back to the first column; set `key: true` on the real key in the dictionary |
+| duplicate groups look wrong | verify the key aliases and incomplete key flags; set `key: true` on the real key in the dictionary |
 | `result.json` has `null` contract fields | those names are unknown to the alias table; read `_contract.unresolved` and add the value under its canonical name, or extend `contract_aliases` in `config/rules.json` |
 
 Exit codes: `0` complete/partial, `2` blocked (no readable input).

@@ -1,0 +1,21 @@
+{
+  "slide_count": 1,
+  "budget_seconds": 60,
+  "pages": {
+    "1": {
+      "seconds": 50,
+      "notes": true,
+      "required": [
+        "15 mg"
+      ],
+      "evidence_required": true,
+      "evidence": [
+        {
+          "file": "paper.pdf",
+          "page": 2,
+          "quote": "Dose 15 mg"
+        }
+      ]
+    }
+  }
+}

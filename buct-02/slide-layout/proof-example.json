@@ -1,0 +1,15 @@
+{
+  "slide_count": 1,
+  "budget_seconds": 60,
+  "pages": {
+    "1": {
+      "seconds": 50,
+      "notes": true,
+      "required": [
+        "15 mg"
+      ],
+      "layout": "Title and Content"
+    }
+  },
+  "template": "template.pptx"
+}

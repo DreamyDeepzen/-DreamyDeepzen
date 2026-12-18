@@ -712,21 +712,14 @@ def _unit_index(registry):
     return idx
 
 
-def affine_convert(value, from_unit, dim, registry):
-    spec = registry.get(dim, {}) or {}
-    expr = (spec.get("to_base") or {}).get(from_unit) or (spec.get("to_base") or {}).get(from_unit.upper())
-    if not expr:
-        return None
-    env = {"x": value}
-    try:
-        return eval(expr, {"__builtins__": {}}, env)  # noqa: S307 - expression comes from local config
-    except Exception:  # pragma: no cover
-        return None
-
-
-# --------------------------------------------------------------------------
-# cell classification
-# --------------------------------------------------------------------------
+def temperature(v,source,target):
+    # Only absolute temperatures. Never execute conversion code supplied in inputs.
+    from decimal import Decimal
+    scale={'C':'C','degC':'C','℃':'C','F':'F','degF':'F','K':'K'}
+    x=Decimal(str(v)); a,b=scale[source],scale[target]
+    offset=Decimal('273.15')
+    c=(x-32)*5/9 if a=='F' else x-offset if a=='K' else x
+    return float(c*9/5+32 if b=='F' else c+offset if b=='K' else c)
 
 
 class Classifier:
@@ -1062,13 +1055,7 @@ class Run:
                 continue
             before = cls["value"]
             if conv["affine"]:
-                base = affine_convert(before, conv["src"], conv["dim"], self.registry)
-                if base is None:
-                    continue
-                tgt_expr = (self.registry[conv["dim"]].get("to_base") or {}).get(conv["tgt"])
-                after = tgt_expr_value(base, tgt_expr)
-                if after is None:
-                    continue
+                after=temperature(before,conv["src"],conv["tgt"])
             else:
                 after = before * conv["factor"]
             cls["value"] = after
@@ -1081,7 +1068,7 @@ class Run:
                     "column": column, "raw": cls.get("raw", ""), "status": "converted",
                     "kind": "unit", "action": "unit_converted", "rule_id": "R-UNIT-01",
                     "value_after": after,
-                    "note": "%s -> %s (factor x%s)" % (conv["src"], conv["tgt"], round(conv["factor"], 12)),
+                    "note": ("%s -> %s (absolute temperature via Celsius)" % (conv["src"],conv["tgt"])) if conv["affine"] else "%s -> %s (factor x%s)" % (conv["src"], conv["tgt"], round(conv["factor"], 12)),
                 })
         if n:
             self.hit("R-UNIT-01", "unit_converted", column, n,
@@ -1099,8 +1086,7 @@ class Run:
             lh = h.strip().lower()
             if any(lh == a.lower() for a in self.rules.get("field_roles", {}).get("primary_key", [])):
                 return [h]
-        # last resort: first column
-        return [header[0]] if header else []
+        return []
 
     def dedup(self, cells, key_cols, table):
         if not key_cols:
@@ -1109,7 +1095,10 @@ class Run:
         order = self.rules.get("dedup", {}).get("keep_rule_order") or ["most_non_missing", "first_in_source"]
         groups = {}
         for c in cells:
-            k = "|".join(key_norm(str(c["raw"].get(kc, "")), self.rules) for kc in key_cols)
+            k = tuple(key_norm(str(c["raw"].get(kc, "")), self.rules) for kc in key_cols)
+            if not all(k) or any(c["cells"][h]["status"]!="ok" for h in key_cols):
+                self.hit("R-DUP-02","incomplete_key_retained",table,1)
+                k = ("incomplete",c["index"])
             groups.setdefault(k, []).append(c)
         kept, dropped = [], []
         for k, members in groups.items():
@@ -1350,26 +1339,9 @@ def _edit_distance(a, b):
     return prev[-1]
 
 
-def tgt_expr_value(base_value, expr):
-    if not expr:
-        return None
-    try:
-        return eval(expr, {"__builtins__": {}}, {"x": base_value})  # noqa: S307
-    except Exception:  # pragma: no cover
-        return None
-
-
-def fmt_num(v, rules):
-    prec = int(((rules.get("rounding") or {}).get("report_decimals")) or 6)
-    if v is None:
-        return ""
-    if float(v).is_integer() and abs(v) < 1e15:
-        return str(int(v))
-    s = ("%." + str(prec) + "g") % v
-    if "e" in s or "E" in s:
-        s = ("%." + str(prec) + "f") % v
-        s = s.rstrip("0").rstrip(".")
-    return s
+def fmt_num(v,rules):
+    if v is None:return ""
+    return str(int(v)) if float(v).is_integer() and abs(v)<1e15 else str(v)
 
 
 # --------------------------------------------------------------------------

@@ -14,3 +14,6 @@
 
 ### 交付校验示例
 运行 python check_delivery.py --test。合成输入覆盖合法数值零、缺键、嵌套类型错误、案例 ID 不符、JSON 重复键和 NaN。通过时打印 PASS contract。它验证交付结构，科学结论与视觉质量仍需单独审查。
+
+### 本版验证范围
+python test_labels.py 加本地 DejaVu Sans 字体路径，测试 μ 与 u、丢失和重复 ID、错误语言、保护区与字形冲突。python smoke.py 验证透明像素与框外还原。字体覆盖检查不保证连字渲染，也未运行官方生图模型。

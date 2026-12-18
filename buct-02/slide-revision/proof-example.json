@@ -1,0 +1,18 @@
+{
+  "slide_count": 1,
+  "budget_seconds": 60,
+  "pages": {
+    "1": {
+      "seconds": 50,
+      "notes": true,
+      "required": [
+        "15 mg"
+      ],
+      "editable_ids": [
+        2
+      ],
+      "allow_notes_edit": false
+    }
+  },
+  "original": "original.pptx"
+}

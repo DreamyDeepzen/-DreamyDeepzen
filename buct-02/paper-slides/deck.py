@@ -16,10 +16,19 @@ def build(j,out):
         if 'edit' in page:
             n=page['edit'];assert 1<=n<=len(before);s=p.slides[n-1]
         else:
-            s=p.slides.add_slide(p.slide_layouts[page['layout']]);n=len(p.slides)
+            s=p.slides.add_slide(p.slide_masters[page.get('master',0)].slide_layouts[page['layout']]);n=len(p.slides)
         touched.add(n)
         evidence.append(dict(page=n,claim=page['claim'],sources=page['sources'],limits=page.get('limits',[])))
         for f in page['fields']:
+            if 'table' in f:
+                data=f['table']
+                if not data or not data[0] or any(len(row)!=len(data[0]) for row in data):raise ValueError('ragged table')
+                obj=s.shapes.add_table(len(data),len(data[0]),*[Inches(v) for v in f['box']])
+                for ri,row in enumerate(data):
+                    for ci,val in enumerate(row):
+                        if val is None:raise ValueError('supply a source-backed display string for missing data')
+                        obj.table.cell(ri,ci).text=str(val)
+                changes.append([n,'editable table',obj.shape_id]);continue
             if 'image' in f:
                 x,y,w,h=f['box'];im=Image.open(f['image']);ratio=min(w/im.width,h/im.height)
                 a,b=im.width*ratio,im.height*ratio
@@ -86,6 +95,6 @@ def build(j,out):
     return report
 if __name__=='__main__':
     if sys.argv[1]=='inspect':
-        p=Presentation(sys.argv[2]);print(inventory(p))
+        p=Presentation(sys.argv[2]);print([(m,inventory(master)) for m,master in enumerate(p.slide_masters)])
         for n,s in enumerate(p.slides,1):print(n,[(o.shape_id,o.name,getattr(o,'text','')) for o in s.shapes])
     else:build(json.loads(Path(sys.argv[1]).read_text(encoding='utf8')),sys.argv[2])
