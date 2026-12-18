@@ -15,6 +15,12 @@ def state(o):
     return [fingerprint_xml(o._element),[(r.reltype,r.target_ref if r.is_external else hashlib.sha256(r.target_part.blob).hexdigest()) for r in o.part.rels.values() if r.rId in o._element.xpath('.//@r:embed | .//@r:link | .//@r:id')]]
 def fingerprint_xml(e):return hashlib.sha256(etree.tostring(e,method='c14n')).hexdigest()
 def norm(x):return re.sub(r'\s+',' ',unicodedata.normalize('NFC',x)).strip()
+def contains(text,term):
+    q=norm(term)
+    if not q:return False
+    pattern=(r'(?<![\d.,+−-])' if q[:1].isdigit() else '')+re.escape(q)+(r'(?!\d|[.,]\d)' if q[-1:].isdigit() else '')
+    return bool(re.search(pattern,norm(text)))
+
 def proof(deck,rules):
     p=Presentation(deck); issues=[]; pages=[]; secs=0
     if len(p.slides)!=rules['slide_count']:issues.append('slide_count')
@@ -49,7 +55,18 @@ def proof(deck,rules):
             if o.has_table:texts.extend(c.text for c in o.table.iter_cells())
         visible=norm(' '.join(texts))
         for value in r.get('required',[]):
-            if norm(value) not in visible:findings.append(['missing text',value])
+            if not any(contains(t,value) for t in texts):findings.append(['missing text',value])
+        for value in r.get('forbidden',[]):
+            if any(contains(t,value) for t in texts):findings.append(['obsolete text',value])
+        for obj in r.get('targets',[]):
+            shape=next((o for o in s.shapes if o.shape_id==obj['id']),None)
+            if shape is None:findings.append(['missing shape',obj['id']]);continue
+            if 'text' in obj and getattr(shape,'text',None)!=obj['text']:findings.append(['wrong target text',obj['id']])
+            if 'slot' in obj and (not shape.is_placeholder or shape.placeholder_format.idx!=obj['slot']):findings.append(['wrong placeholder',obj['id']])
+            if 'box' in obj:
+                actual=[shape.left,shape.top,shape.width,shape.height]
+                if len(obj['box'])!=4 or any(v is None or abs(v/914400-refval)>obj.get('tolerance_inches',0.01) for v,refval in zip(actual,obj['box'])):
+                    findings.append(['geometry drift',obj['id']])
         if r.get('evidence_required') and not r.get('evidence'):findings.append('no evidence')
         for e in r.get('evidence',[]):
             q=norm(e['quote']); doc=source(e['file'])
@@ -57,6 +74,9 @@ def proof(deck,rules):
             pattern=(r'(?<![\d.,+−-])' if q[:1].isdigit() else '')+re.escape(q)+(r'(?!\d|[.,]\d)' if q[-1:].isdigit() else '')
             hits=[j for j,x in enumerate(doc,1) if q and re.search(pattern,x)]
             matches.append(dict(quote=q,hits=hits))
+            for token in e.get('shared_terms',[]):
+                if not contains(q,token) or not any(contains(t,token) for t in texts):
+                    findings.append(['source/slide disagreement',token])
             if hits!=[e['page']]:findings.append(['review source',q,hits])
         if 'editable_ids' in r:
             if not ref:raise ValueError('original deck required')

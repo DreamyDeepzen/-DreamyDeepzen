@@ -3,6 +3,10 @@ name: slide-revision
 description: 用于学术 PPT 生成与编辑。让多轮修订只改约定的对象，保留版本差异与未修改页面。
 ---
 # 学术 PPT 生成与编辑
+## 本题优先检查
+在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。将本轮应移除的旧结论写在 forbidden 数组，targets 数组各项写 id 和正确的新 text。逐项检查改动前后目标与保护清单，避免相同字符串出现在错误对象上。 检查项写入 rules.json 的 pages 对应页对象，用 proof.py 复查；符号、图表、公式和隐含语义也需人工核验。
+最后执行 python "$S/check_delivery.py" /input/case.json /app/output 后接必需文件的相对路径。仅在实测通过时报告成功。先保留可用版本，再补充核验；脚本未覆盖的自由文本要求逐条人工复核。
+
 ## 执行前先选路径
 先冻结起始稿，用 original 和每页 editable_ids 指定允许修改的对象。未要求修改页填空数组。只有明确要求才启用 allow_notes_edit。发现越界修改，从原始副本重做该页。
 在工作目录将时间预算、目标页数及逐页审查条件写入 rules.json（示例见 proof-example.json），每个实际页号都要有一项。执行 python "$S/proof.py" staging/deck.pptx rules.json > checks.json。非零退出时按页回查；引文多页命中时补齐上下文，扫描页需对照图像。模板指纹差异可能来自重新序列化，需比较来源。计时仅累计计划秒数，实讲仍要排练。proof.py 不验证文字蕴含关系或遮挡。源文件路径相对工作目录。

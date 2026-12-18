@@ -22,11 +22,27 @@ def inspect(plan,root):
                 idx[key]=el
             ref=href(el)
             if ref and not ref.startswith(('#','data:')):issues.append(['external reference',key])
+        parents={child:node for node in doc.iter() for child in node}
+        def hidden(el):
+            while el is not None:
+                if tag(el) in ('defs','symbol','clipPath','mask','pattern','marker'):return True
+                style={k:el.get(k) for k in ('display','opacity','visibility')}
+                for pair in el.get('style','').split(';'):
+                    if ':' in pair:
+                        key,val=pair.split(':',1);style[key.strip()]=val.strip()
+                if style['display']=='none' or style['visibility'] in ('hidden','collapse'):return True
+                try:
+                    if float((style['opacity'] or '1').rstrip('%'))==0:return True
+                except ValueError:pass
+                el=parents.get(el)
+            return False
         for el in doc.iter():
-            if tag(el)!='use':continue
+            if tag(el)!='use' or hidden(el):continue
             ref=href(el);key=ref[1:]
             if not ref.startswith('#') or key not in idx:issues.append(['broken use',ref]);continue
             if key not in plan['asset_ids']:continue
+            for attr,val in plan.get('use_style',{}).get(key,{}).items():
+                if el.get(attr)!=val:issues.append(['style mismatch',key,attr])
             seen[key]+=1
             sig=digest(idx[key])
             if references.setdefault(key,sig)!=sig:issues.append(['definition changed',key])
@@ -35,7 +51,7 @@ def inspect(plan,root):
         if 'viewBox' in item and doc.get('viewBox')!=item['viewBox']:issues.append(['viewBox'])
         for edge in item.get('edges',[]):
             el=idx.get(edge['id'])
-            if el is None or any(el.get(k)!=v for k,v in edge['attributes'].items()):issues.append(['connector',edge['id']])
+            if el is None or hidden(el) or any(el.get(k)!=v for k,v in edge['attributes'].items()):issues.append(['connector',edge['id']])
         results.append(dict(file=item['file'],sha256=hashlib.sha256(data).hexdigest(),counts=dict(seen),styles=styles,issues=issues))
     return dict(figures=results,definitions=references,scope='XML identity and declared attributes only. Review rendered visibility, occlusion, inherited styles and connector endpoints.')
 if __name__=='__main__':

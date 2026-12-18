@@ -16,3 +16,10 @@ with TemporaryDirectory() as tmp:
     bad=proof(d/'deck.pptx',job)
     assert len(bad['issues'])==5,bad
     print('PASS template lineage, exact numeric source, changed object, time budget and notes')
+    assert not contains('15 mg','5 mg') and not contains('−5 mg','5 mg')
+    assert contains('dose: 5 mg','5 mg')
+    rule.update(targets=[dict(id=s.shapes.title.shape_id,slot=999,text='Before',box=[0,0,0,0])],forbidden=['Dose'],required=['5 mg'])
+    rule['evidence'][0].update(quote='15 mg',shared_terms=['5 mg'])
+    result=proof(d/'deck.pptx',job)
+    assert len(result['issues'])==10,result
+    print('PASS stale claims, wrong signs, shared units, geometry and placeholder drift')

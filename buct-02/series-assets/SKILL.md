@@ -3,6 +3,10 @@ name: series-assets
 description: 用于系列图的素材与风格统一。同一对象跨图容易换色或错用图标。以参考素材为准，保留原图科学含义并使后续增补可复用。
 ---
 # 系列图的素材与风格统一
+## 本题优先检查
+在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。静态 SVG 自查时把必须一致的直接属性放入 use_style，例如 {"A":{"stroke":"#145d77"}}。检查器排除处在 defs、隐藏祖先和零透明度内的引用；复杂 CSS、遮挡和变换仍以渲染对照为准。
+最后执行 python "$S/check_delivery.py" /input/case.json /app/output 后接必需文件的相对路径。仅在实测通过时报告成功。先保留可用版本，再补充核验；脚本未覆盖的自由文本要求逐条人工复核。
+
 ## 执行前先选路径
 先按输入生成跨图共用的素材清单与不可改动的连接表。模型先做一张样图，核对风格后按同一参考和约束处理其余图，保存模型调用与实际结果。若交付可编辑 SVG，将同一素材的完整定义固定，位置变化写在 use 上。运行 python "$S/reuse.py" review.json > review-log.json。review.json 示例 {"asset_ids":["A"],"figures":[{"file":"a.svg","expected":{"A":1},"edges":[{"id":"arrow","attributes":{"marker-end":"url(#head)"}}]}]}。每图一项，路径相对计划。非零退出时按图回查定义、断链、箭头和数量。重复引用、隐藏对象、继承样式与复杂变换须对渲染图复查；纯位图不套用 SVG 检查。
 

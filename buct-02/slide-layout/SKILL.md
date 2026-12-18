@@ -3,6 +3,10 @@ name: slide-layout
 description: 用于学术 PPT 模板与格式适配。让整册真正继承指定母版版式，保留图表比例与可编辑的标题。
 ---
 # 学术 PPT 模板与格式适配
+## 本题优先检查
+在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。对每个有明确要求的标题、页脚或图注填 targets 数组。每项含 id、slot 和 box（左、上、宽、高，英寸）。可填 tolerance_inches，默认 0.01。先校准模板再检查漂移。 检查项写入 rules.json 的 pages 对应页对象，用 proof.py 复查；符号、图表、公式和隐含语义也需人工核验。
+最后执行 python "$S/check_delivery.py" /input/case.json /app/output 后接必需文件的相对路径。仅在实测通过时报告成功。先保留可用版本，再补充核验；脚本未覆盖的自由文本要求逐条人工复核。
+
 ## 执行前先选路径
 从目标模板建立文件，先映射源内容与目标版式。用 template 检查真实母版、主题与版式指纹；layout 填该页指定的名称。占位符不能被同位置的自由文本框替代。
 在工作目录将时间预算、目标页数及逐页审查条件写入 rules.json（示例见 proof-example.json），每个实际页号都要有一项。执行 python "$S/proof.py" staging/deck.pptx rules.json > checks.json。非零退出时按页回查；引文多页命中时补齐上下文，扫描页需对照图像。模板指纹差异可能来自重新序列化，需比较来源。计时仅累计计划秒数，实讲仍要排练。proof.py 不验证文字蕴含关系或遮挡。源文件路径相对工作目录。

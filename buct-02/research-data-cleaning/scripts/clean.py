@@ -1294,6 +1294,9 @@ class Run:
                 "n_total": n_total,
                 "n_numeric": len(nums),
                 "n_missing": sum(v for k, v in counts.items() if k.startswith("missing:")),
+                "n_censored":sum(v for k,v in counts.items() if k.startswith("censored:")),
+                "n_blank_in_output":sum(cls["status"]!="ok" for cls in (c["cells"][h] for c in cells)),
+                "n_true_zero":sum(x==0 for x in nums),
                 "n_not_detected": counts.get("missing:not_detected", 0),
                 "n_below_lod": counts.get("censored:below_detection_limit", 0),
                 "n_invalid_sentinel": counts.get("missing:invalid_sentinel", 0),
@@ -1348,6 +1351,17 @@ def fmt_num(v,rules):
 # output writers
 # --------------------------------------------------------------------------
 
+
+def unique_csv(name,used):
+    import unicodedata
+    stem = re.sub(r"[^0-9a-zA-Z_\-]+","_",name).strip("_")[:80] or "table"
+    n=1
+    while True:
+        candidate="cleaned_"+stem+("" if n==1 else "_"+str(n))+".csv"
+        if unicodedata.normalize("NFC",candidate).casefold() not in used:
+            used.add(candidate.casefold())
+            return candidate
+        n+=1
 
 def write_table(path, header, rows, delimiter=","):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -1761,11 +1775,19 @@ def run_pipeline(input_dir, output_dir, work_dir, rules, rules_path, case_path=N
             run.stage_errors.append({"stage": "snapshot", "file": path, "error": repr(exc)})
 
     artefacts = {}
-    for i, t in enumerate(meta):
-        safe = re.sub(r"[^0-9a-zA-Z_\-]+", "_", t["name"]) or ("table%d" % i)
-        fname = "cleaned_%s.csv" % safe
+    reserved=set()
+    for i,t in enumerate(meta):
+        fname=unique_csv(t["name"],reserved)
         delim = "," 
         write_table(os.path.join(output_dir, fname), t["header"], t["rows"], delim)
+        with open(os.path.join(output_dir,fname),encoding="utf8",newline="") as fh:
+            reader=csv.reader(fh)
+            if next(reader)!=list(t["header"]):raise ValueError("header mismatch: "+fname)
+            n=0
+            for n,record in enumerate(reader,1):
+                if n>len(t["rows"]) or record!=[str(t["rows"][n-1].get(h,"")) for h in t["header"]]:
+                    raise ValueError("serialized row mismatch: %s at %d"%(fname,n))
+            if n!=t["n_rows_out"]:raise ValueError("row count: "+fname)
         t["cleaned_file"] = fname
         artefacts[fname] = sha256_file(os.path.join(output_dir, fname))
 

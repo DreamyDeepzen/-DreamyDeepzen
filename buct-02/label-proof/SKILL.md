@@ -3,6 +3,10 @@ name: label-proof
 description: 用于文字修正与中英双语排版。让标签替换不伤及箭头和实验关系，防止单位、上下标或语言版本漂移。
 ---
 # 文字修正与中英双语排版
+## 本题优先检查
+在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。长标签除 lines 外可指定 alternatives（候选行数组的数组），例如 [["Signal at ","10 μm"]]。keep_together=["10 μm"] 指定禁止拆分的片段。按实际字体逐个测量可容纳字号，字符不变且优先选择字号最大、行数更少的方案。先用模型清理底图，再核对备选行与墨迹框。
+最后执行 python "$S/check_delivery.py" /input/case.json /app/output 后接必需文件的相对路径。仅在实测通过时报告成功。先保留可用版本，再补充核验；脚本未覆盖的自由文本要求逐条人工复核。
+
 ## 执行前先选路径
 从对照表逐条读取稳定 id 与目标原文，保留语言和不可替换字符。先按模型接口局部编辑和配准，再决定是否需要精确叠字。对每个实际版本各建 plan.json，顶层 expected_ids 与 expected_language 从任务独立抄取，labels 每项给唯一 id。若使用 lines，先对照参考图检查墨迹区域，保护区与字形相交时换行或移位；不要靠裁剪消除冲突。fontTools 可用时按字体 cmap 排除缺字；不可用或多语言复杂连字须人工放大复核。audit.json 中 match 为空的条目必须单独回读。检查交付图的全文、箭头指向、裁边与透明底；严禁将模型改图前的文字台账当作图后 OCR。
 

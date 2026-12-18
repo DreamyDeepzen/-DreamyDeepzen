@@ -10,6 +10,10 @@ Turn a dirty research table plus its dictionary and cleaning workorder into
 report whose numbers provably match (a), and (d) `result.json` shaped by the
 case's own output contract.
 
+## 本题优先检查
+在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。逐列对照 n_true_zero、n_censored、n_missing、n_blank_in_output。左删失值不算测量零，同一条异常不要重复相加。以 cleaned_file 映射找回原表，不能从清洗后的文件名推断原表名。
+最后执行 python "$S/check_delivery.py" /input/case.json /app/output 后接必需文件的相对路径。仅在实测通过时报告成功。先保留可用版本，再补充核验；脚本未覆盖的自由文本要求逐条人工复核。
+
 ## 执行前先选路径
 先从字典和工单抄录主键、指标、源单位、目标单位、缺失标记及范围。聚合值不当个体观测，不做插补。先在工作区复核键与单位，再跑完整脚本。按同一指标核对输出数和每个原始值的去向；同一行多个原因只在主计数中计一次。没有明确主键时不删行。缺键保留并待核，主键含分隔符时用元组核对。单位列在各行不一致时，先按指标、源单位分组转换至工单约定单位，保留原值与映射，避免整列二次转换。ppm、ppb 缺少介质或密度依据时不按 mg/L 换算。温差不加绝对温标偏移。列级换算示例和逆算见 scripts/roundtrip.py。遇到上下限、±、脚注，分别保留比较符、中心值、误差和来源，不把清洗表的中心值当作完整证据。
 

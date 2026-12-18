@@ -11,5 +11,8 @@ def test(font):
             try:run(dict(plan,**change),d)
             except ValueError:pass
             else:raise AssertionError(change)
+        long=dict(label,text='Signal at 10 μm',box=[0,0,135,70],lines=['Signal at 10 μm'],alternatives=[['Signal at ','10 μm'],['Signal at 10 ','μm']],keep_together=['10 μm'])
+        chosen=run(dict(plan,labels=[long]),d)['labels'][0]
+        assert chosen['selected_lines']==['Signal at ','10 μm'] and chosen['font_px']>=20,chosen
         print('PASS exact Greek symbols, label inventory, protected ink and language guard')
 if __name__=='__main__':test(sys.argv[1])

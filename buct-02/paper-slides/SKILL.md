@@ -3,6 +3,10 @@ name: paper-slides
 description: 用于论文转学术 PPT。把论文拆成可讲解、可定位的页面主张，控制摘要搬运和图号错位。
 ---
 # 论文转学术 PPT
+## 本题优先检查
+在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。将来源页的关键数字、量纲及置信区间作为 evidence 的 shared_terms 字符串数组。逐项核对原文短引与可见幻灯片文字，不能将 15 mg 误引为 5 mg。 检查项写入 rules.json 的 pages 对应页对象，用 proof.py 复查；符号、图表、公式和隐含语义也需人工核验。
+最后执行 python "$S/check_delivery.py" /input/case.json /app/output 后接必需文件的相对路径。仅在实测通过时报告成功。先保留可用版本，再补充核验；脚本未覆盖的自由文本要求逐条人工复核。
+
 ## 执行前先选路径
 按论文的真实章节形成逐页论点。结果页启用 evidence_required，逐一查原文、图注和反例。短引文须包括比较对象和分母，误差及统计限定不能只放在附录。
 在工作目录将时间预算、目标页数及逐页审查条件写入 rules.json（示例见 proof-example.json），每个实际页号都要有一项。执行 python "$S/proof.py" staging/deck.pptx rules.json > checks.json。非零退出时按页回查；引文多页命中时补齐上下文，扫描页需对照图像。模板指纹差异可能来自重新序列化，需比较来源。计时仅累计计划秒数，实讲仍要排练。proof.py 不验证文字蕴含关系或遮挡。源文件路径相对工作目录。

@@ -55,6 +55,19 @@ def run(j,out):
             target=o['text'];observed=o.get('observed')
             if 'lines' in o:
                 lines=o['lines']
+                # Manual lines take priority. Optional candidate lines are exact partitions.
+                options=[lines]+o.get('alternatives',[])
+                options=[c for c in options if c and all(c) and ''.join(c)==target]
+                options=[c for c in options if all(any(t in line for line in c) for t in o.get('keep_together',[]))]
+                if not options:raise ValueError('no exact unbroken layout')
+                def fit(c):
+                    for px in range(o['max_px'],o['min_px']-1,-1):
+                        f=ImageFont.truetype(o['font'],px)
+                        a,b,right,bottom=ImageDraw.Draw(im).multiline_textbbox((0,0),'\n'.join(c),font=f,align='center')
+                        if right-a<=w-x-2 and bottom-b<=h-y-2:return px
+                    return -1
+                lines=max(options,key=lambda c:(fit(c),-len(c)))
+                info['selected_lines']=lines
                 if not lines or not all(lines):raise ValueError('empty line')
                 try:
                     from fontTools.ttLib import TTFont

@@ -10,8 +10,15 @@ def export(req,script,out):
     dest=out/name;fmt=dest.suffix.lower()[1:].replace('tiff','tif')
     dpi=int(req.get('dpi',300))
     mpl.rcParams.update({'pdf.fonttype':42,'ps.fonttype':42})
-    fig=runpy.run_path(str(script))['make_figure']()
+    func=runpy.run_path(str(script))['make_figure']
+    fig=func()
+    if isinstance(fig,tuple):fig=fig[0]
+    if fig is None and len(plt.get_fignums())==1:fig=plt.gcf()
+    if not isinstance(fig,mpl.figure.Figure):raise ValueError('make_figure must return a Figure or (Figure, axes)')
     fig.set_size_inches(req.get('width_mm',fig.get_figwidth()*25.4)/25.4,req.get('height_mm',fig.get_figheight()*25.4)/25.4)
+    if fmt=='tif':
+        # Nearest physical pixel. Small epsilon prevents binary float truncation.
+        fig.set_size_inches(*[(round(v*dpi)+1e-7)/dpi for v in fig.get_size_inches()])
     fig.set_dpi(dpi);fig.canvas.draw()
     bounds=fig.get_tightbbox(fig.canvas.get_renderer())
     warnings=[]
@@ -48,6 +55,33 @@ def export(req,script,out):
         data=dest.read_bytes();assert data.startswith(b'%!PS-Adobe') and b'EPSF' in data[:80]
         a,b,c,d=map(float,re.search(rb'%%(?:HiRes)?BoundingBox: ([-.\d ]+)',data.replace(b'%%BoundingBox:',b'%%IntegerBox:') if b'%%HiResBoundingBox:' in data else data)[1].split())
         m.update(format='EPS',width_mm=(c-a)*25.4/72,height_mm=(d-b)*25.4/72)
+    import tempfile,subprocess,shutil,hashlib
+    m['sha256']=hashlib.sha256(dest.read_bytes()).hexdigest()
+    if fmt=='tif':
+        with Image.open(dest) as im:
+            m['transparent']='A' in im.getbands() and im.getchannel('A').getextrema()[0]<255
+            rendered=im.convert('RGB')
+    else:
+        rendered=None
+        if shutil.which('gs'):
+            with tempfile.TemporaryDirectory() as td:
+                preview=Path(td)/'proof.png'
+                args=['gs','-dSAFER','-dBATCH','-dNOPAUSE','-dQUIET','-dFirstPage=1','-dLastPage=1','-sDEVICE=png16m','-r144']
+                if fmt=='eps':args+=['-dEPSCrop']
+                try:
+                    subprocess.run(args+['-sOutputFile='+str(preview),'-f',str(dest.resolve())],capture_output=True,timeout=45,check=True)
+                    with Image.open(preview) as im:rendered=im.convert('RGB')
+                except (OSError,subprocess.SubprocessError):warnings.append('render failure')
+        else:warnings.append('Ghostscript unavailable: vector rendering unverified')
+    if rendered is not None:
+        from PIL import ImageChops
+        m['render_pixels']=list(rendered.size)
+        m['render_nonuniform']=any(a!=b for a,b in rendered.getextrema())
+        if not m['render_nonuniform']:warnings.append('blank or uniform artwork')
+        border=ImageChops.difference(rendered,Image.new('RGB',rendered.size,rendered.getpixel((0,0)))).getbbox()
+        m['non_background_bounds']=border
+        if border and (0 in border[:2] or border[2]==rendered.width or border[3]==rendered.height):
+            m['edge_review']='check edges against source before handoff'
     checks={}
     def norm(x):
         v=str(x).lower()

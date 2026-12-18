@@ -4,6 +4,10 @@ description: 科研数据多步骤编排。将有数据字典、组别、独立�
 ---
 # 将原始记录推进到可审核的科研报告
 
+## 本题优先检查
+在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。用 python "$S/reconcile.py" run1/report 核对 source.py 生成的报告目录。单独运行 pipeline.py 时传它的输出目录。先校验，再将规定的交付物复制到输出目录。失败时回到第一个偏离的阶段，勿仅重写校验摘要。
+最后执行 python "$S/check_delivery.py" /input/case.json /app/output 后接必需文件的相对路径。仅在实测通过时报告成功。先保留可用版本，再补充核验；脚本未覆盖的自由文本要求逐条人工复核。
+
 ## 执行前先选路径
 SQLite 或无主键观测表优先运行 python "$S/source.py" job.json run1，目录须全新。先用只读连接和 PRAGMA table_info 查真实表名、类型与排序依据。job.json 沿用 plan.json，增加 sqlite_table、order_by（列名数组）与 expected_rows。CSV 不填 sqlite_table。独立记录无 ID 且可保留重复值时以 each_row_is_observation=true 代替 id，行号只标识本次快照。按工单分箱才设 bins，例如 {"field":"age","edges":[28],"labels":["early","late"]}，边界归右，group 填新的分组字段名。未指定分箱不要发明阈值。无独立性依据时关闭 independent_welch。多表连接先单独审核基数。
 run1/source.json 记录 SQL、空值和摘要。用 run1/reconciled.json 对照 report/summary.csv 与 report/attrition.json。仅在题目要求连续变量关联且自变量统一量纲时，执行 python "$S/association.py" run1 "预测列名"。predictor_missing 是自变量缺失字符串数组。用 pairs.csv 行号核对 scatter.svg 和 association.json，常量列的相关系数为空。将样本量、排除、单位、相关强度及限制写入最终报告，保留原始分组口径。脚本只给描述性关联，预测任务另按题意划分训练和验证，不能把相关当预测准确率。

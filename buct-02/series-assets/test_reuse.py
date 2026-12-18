@@ -11,3 +11,8 @@ with tempfile.TemporaryDirectory() as d:
     (d/'b.svg').write_text(base.replace('#A','#B'))
     assert len(inspect(plan,d)['figures'][1]['issues'])==2
     print('PASS identical asset, same-color geometry change, reversed connector and dangling use')
+    (d/'b.svg').write_text(base.replace('<use','<g style="opacity: 0"><use href="#A"/></g><use'))
+    assert not inspect(plan,d)['figures'][1]['issues']
+    (d/'b.svg').write_text(base.replace('<use','<use visibility="hidden"'))
+    assert inspect(plan,d)['figures'][1]['issues'][0][0]=='count'
+    print('PASS opacity and visibility exclusions')

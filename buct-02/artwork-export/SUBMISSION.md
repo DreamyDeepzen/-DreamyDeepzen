@@ -14,3 +14,6 @@
 
 ### 交付校验示例
 运行 python check_delivery.py --test。合成输入覆盖合法数值零、缺键、嵌套类型错误、案例 ID 不符、JSON 重复键和 NaN。通过时打印 PASS contract。它验证交付结构，科学结论与视觉质量仍需单独审查。
+
+### 追加复核
+用 Ghostscript 回读合成 PDF、EPS，再检查 CMYK LZW TIFF、非均匀画面和极小体积限制，原脚本 smoke.py 通过。 本地案例仅用于验证方法，不代表平台成绩。
