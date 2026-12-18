@@ -1,0 +1,15 @@
+{
+  "case_id": "viz-demo-synthetic",
+  "notice": "SYNTHETIC DEMO. Not an official case; values are invented.",
+  "question": "Compare mean value between control and treatment",
+  "dictionary": { "value": { "unit": "mg/L", "desc": "measured concentration" } },
+  "design": { "group": "arm", "outcome": ["value"] },
+  "output_contract": {
+    "case_id": "identifier",
+    "status": "complete | partial | blocked",
+    "figures": "figures",
+    "captions": "captions",
+    "chart_choices": "chart selection",
+    "checks": "verification"
+  }
+}

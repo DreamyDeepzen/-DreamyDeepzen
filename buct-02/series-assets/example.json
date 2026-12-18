@@ -1,0 +1,32 @@
+{
+  "assets": {
+    "A": {
+      "file": "a.png",
+      "color": "#ff0000",
+      "min_pixels": 200
+    }
+  },
+  "figures": [
+    {
+      "file": "a.png",
+      "objects": [
+        {
+          "id": "A",
+          "box": [
+            2,
+            2,
+            22,
+            22
+          ]
+        }
+      ],
+      "expected": {
+        "A": 1
+      }
+    }
+  ],
+  "style": {
+    "font": "Arial",
+    "stroke_px": 2
+  }
+}

@@ -1,0 +1,1 @@
+{"file":"demo.csv","id":"id","group":"arm","value":"x","unit":"unit","target":"mg","factors":{"ug":0.001},"missing":["ND"],"min":0,"independent_welch":true}

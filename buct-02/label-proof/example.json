@@ -1,0 +1,17 @@
+{
+  "original": "a.png",
+  "edited": "b.png",
+  "language": "en",
+  "labels": [
+    {
+      "text": "μm",
+      "observed": "um",
+      "box": [
+        2,
+        2,
+        22,
+        22
+      ]
+    }
+  ]
+}

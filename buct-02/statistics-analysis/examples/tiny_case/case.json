@@ -1,0 +1,15 @@
+{
+  "case_id": "demo-synthetic-two-arm",
+  "notice": "SYNTHETIC DEMO CASE. Not an official case; values are invented.",
+  "question": "Does the treatment arm differ from control in response?",
+  "design": { "group": "arm", "outcome": ["response"], "paired": false },
+  "output_contract": {
+    "case_id": "identifier",
+    "status": "complete | partial | blocked",
+    "descriptive": "descriptives",
+    "comparisons": "test results",
+    "effect_sizes": "effect sizes",
+    "confidence_intervals": "CIs",
+    "interpretation": "interpretation"
+  }
+}

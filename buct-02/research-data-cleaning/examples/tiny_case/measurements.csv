@@ -1,0 +1,9 @@
+sample_id,NH4_mg_L,pH,T_degC,remark
+A-01,12.4,7.1,18.2,ok
+A-02,N/A,7.0,-999,missing
+A-03,<0.05,6.9,17.8,below LOD
+a03,<0.05,6.9,17.8,duplicate of A-03
+A-04,"1,250",7.2,18.0,thousand separator
+A-05,0,7.3,18.1,"true zero, not missing"
+A-06,9.8e-1,7.1,18.4,scientific notation
+A-07,-2.0,7.1,18.2,impossible negative

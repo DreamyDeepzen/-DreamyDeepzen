@@ -1,0 +1,20 @@
+{
+  "source": "source.pptx",
+  "pages": [
+    {
+      "claim": "Demo",
+      "sources": [
+        "Synthetic, p.1"
+      ],
+      "notes": "Explain scope.",
+      "fields": [
+        {
+          "slot": 0,
+          "text": "Demo"
+        }
+      ],
+      "layout": 0
+    }
+  ],
+  "render": true
+}

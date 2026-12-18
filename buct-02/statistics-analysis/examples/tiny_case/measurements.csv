@@ -1,0 +1,13 @@
+sample_id,arm,response,site
+A01,control,11.2,north
+A02,control,12.4,north
+A03,control,10.9,south
+A04,control,11.8,south
+A05,control,12.1,north
+A06,control,11.5,south
+B01,treatment,14.2,north
+B02,treatment,15.1,north
+B03,treatment,13.8,south
+B04,treatment,15.6,south
+B05,treatment,14.9,north
+B06,treatment,14.4,south

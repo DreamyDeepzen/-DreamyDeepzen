@@ -1,0 +1,13 @@
+sample_id,arm,value,batch,time
+s01,control,11.2,B1,2024-01-03
+s02,control,12.4,B1,2024-01-04
+s03,control,10.9,B2,2024-01-05
+s04,control,11.8,B2,2024-01-06
+s05,control,12.1,B1,2024-01-07
+s06,control,11.5,B2,2024-01-08
+s07,treatment,14.2,B1,2024-01-03
+s08,treatment,15.1,B1,2024-01-04
+s09,treatment,13.8,B2,2024-01-05
+s10,treatment,15.6,B2,2024-01-06
+s11,treatment,14.9,B1,2024-01-07
+s12,treatment,14.4,B2,2024-01-08

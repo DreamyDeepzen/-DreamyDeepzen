@@ -1,0 +1,41 @@
+{
+  "schema": "research-data-visualization/rules@1",
+  "version": "1.0.0",
+  "chart_policy": {
+    "box": "numeric x unordered groups, distribution question: quartiles + 1.5 IQR whiskers + mean diamond + points",
+    "bar_mean_ci": "numeric x 2-6 groups, question about means: bar of means, 95% CI (t) error bars, n on the bar",
+    "line": "datetime x numeric: time is ordered; never side-by-side bars for a series",
+    "scatter": "numeric x numeric: points + least-squares guide (not causal)",
+    "histogram": "one numeric variable",
+    "bar_counts": "categorical counts: bars, never a pie"
+  },
+  "encoding": {
+    "palette": "Okabe-Ito, reduced to luminance-separated colours; hatch as the greyscale second cue",
+    "min_luminance_gap": 0.06,
+    "error_bar": "95% CI of the mean (t interval) for bars; 1.5 IQR whiskers for boxes; defined in the caption",
+    "axis": "linear unless declared; units from the dictionary, else 'unit not given'",
+    "panel_letters": "abcdef"
+  },
+  "export": {
+    "png": {"dpi": 300, "bbox": "tight", "facecolor": "white"},
+    "svg": true,
+    "width_in": {"single_column": 3.5, "double_column": 7.0},
+    "min_font_pt": 7.5,
+    "matplotlib_optional": "SVG-only fallback when matplotlib is unavailable"
+  },
+  "contract_aliases": {
+    "case_id": ["case_id", "caseid", "case", "id"],
+    "status": ["status", "run_status"],
+    "figures": ["figures", "charts", "plots", "images", "图件", "图表"],
+    "captions": ["captions", "caption", "figure_captions", "图注"],
+    "chart_choices": ["chart_choices", "chart_selection", "figure_choices", "图表选择"],
+    "data_summary": ["data_summary", "summary", "descriptives", "descriptive", "摘要"],
+    "quality": ["quality", "data_quality", "quality_checks", "质量"],
+    "checks": ["checks", "verification", "consistency_checks", "校验"],
+    "provenance": ["provenance", "sources", "inputs", "data_sources", "来源"],
+    "uncertainty": ["uncertainty", "limitations", "caveats", "unknowns", "不确定性"],
+    "artifacts": ["artifacts", "outputs", "files", "deliverables"],
+    "code": ["code", "script", "scripts", "reproduce"],
+    "export": ["export", "exports", "formats", "导出"]
+  }
+}

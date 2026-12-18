@@ -1,0 +1,64 @@
+{
+  "case_id": "demo-synthetic-ammonium",
+  "notice": "SYNTHETIC DEMO CASE. Not one of the official cases. Every value below is invented to exercise one cleaning fault each; it is not real experimental data and must not be cited.",
+  "task": "Clean measurements.csv for ammonium, pH and temperature; resolve duplicate samples; convert NH4 to the reporting unit ug/L; produce a field-level quality report.",
+
+  "dictionary": [
+    {
+      "field": "sample_id",
+      "type": "string",
+      "key": true,
+      "desc": "sample primary key; casing and separators are not meaningful"
+    },
+    {
+      "field": "NH4_mg_L",
+      "type": "float",
+      "unit": "mg/L",
+      "target_unit": "ug/L",
+      "min": 0,
+      "max": 50,
+      "desc": "ammonium nitrogen as mass concentration; reporting unit is ug/L"
+    },
+    {
+      "field": "pH",
+      "type": "float",
+      "min": 0,
+      "max": 14,
+      "desc": "negative decadic logarithm of H+ activity, dimensionless"
+    },
+    {
+      "field": "T_degC",
+      "type": "float",
+      "unit": "C",
+      "min": -5,
+      "max": 45,
+      "desc": "water temperature at sampling, degrees Celsius"
+    },
+    {
+      "field": "remark",
+      "type": "string",
+      "desc": "free text operator remark; never a measurement"
+    }
+  ],
+
+  "workorder": [
+    "Read the data dictionary before touching any value.",
+    "Do not impute missing or invalid values; classify them and keep them empty.",
+    "Distinguish true zero from not detected.",
+    "Resolve duplicate sample ids, recording which row was kept and why.",
+    "Convert NH4 to ug/L without losing precision.",
+    "Produce a field-level quality report whose numbers match the cleaned table."
+  ],
+
+  "output_contract": {
+    "case_id": "identifier of this case",
+    "status": "complete | partial | blocked",
+    "cleaned_table": "path of the cleaned CSV",
+    "quality_report": "path of the human readable report",
+    "issues": "one record per changed or flagged cell",
+    "missing": "per-field missing counts",
+    "duplicates": "duplicate groups and the kept row",
+    "unit_conversions": "unit pairs and the factor used",
+    "uncertainty": "what remains unresolved"
+  }
+}

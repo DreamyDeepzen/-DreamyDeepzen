@@ -1,0 +1,9 @@
+{
+  "file_name": "sample.tiff",
+  "format": "tiff",
+  "width_mm": 100,
+  "height_mm": 75,
+  "dpi": 300,
+  "color_mode": "CMYK",
+  "compression": "lzw"
+}
