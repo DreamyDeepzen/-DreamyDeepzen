@@ -32,7 +32,24 @@ def build(j,out):
             old=o.text
             if 'was' in f and old!=f['was']:raise ValueError('stale edit')
             changes.append([n,o.shape_id,old,f['text']])
-            tf=o.text_frame;tf.word_wrap=True
+            tf=o.text_frame
+            if 'id' in f and old==f['text'] and 'pt' not in f:continue
+            if 'id' in f and 'pt' not in f and old and '\n' not in old+f['text'] and len(tf.paragraphs)==1:
+                # Replace only a changed span within a single run. Keep superscripts and links.
+                new=f['text']; left=right=0
+                while left<min(len(old),len(new)) and old[left]==new[left]:left+=1
+                while right<min(len(old),len(new))-left and old[-1-right]==new[-1-right]:right+=1
+                end=len(old)-right
+                pos=0
+                for run in tf.paragraphs[0].runs:
+                    if pos<=left and end<=pos+len(run.text):
+                        run.text=run.text[:left-pos]+new[left:len(new)-right]+run.text[end-pos:]
+                        break
+                    pos+=len(run.text)
+                if o.text==new:continue
+                if len(tf.paragraphs[0].runs)>1 and not f.get('allow_reflow'):
+                    raise ValueError('edit crosses formatting boundaries; split edit or explicitly allow_reflow')
+            tf.word_wrap=True
             for i,line in enumerate(f['text'].split('\n')):
                 para=tf.paragraphs[i] if i<len(tf.paragraphs) else tf.add_paragraph()
                 if para.runs:

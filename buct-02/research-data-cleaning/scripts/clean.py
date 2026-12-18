@@ -691,41 +691,16 @@ def lookup_unit(unit: str, registry: dict):
             k2 = key.replace(" ", "").replace("\u03bc", "u").replace("\u00b5", "u")
             if k2 in alts or key in alts:
                 return dim, key, factor
-    # case / space / micro-sign insensitive index (authoritative fallback)
-    idx = _unit_index(registry)
-    hit = idx.get(unit_key(unit))
-    if hit:
-        return hit
-    k = unit_key(unit)
-    for cand in (re.sub(r"\[[^\]]*\]|\([^\)]*\)", "", k), k.replace("-1", "/"), k.rstrip(".")):
-        if cand and cand in idx:
-            return idx[cand]
-    # try "mass/volume" style composites such as ug/ml
-    m = re.match(r"^([a-z]+)/([a-z0-9]+)$", unit_key(unit))
-    if m:
-        key = m.group(1) + "/" + m.group(2)
-        hit = _unit_index(registry).get(key)
-        if hit:
-            return hit
-    return None, None, None
-
+    # Preserve SI case. Do not discard parenthetical qualifiers or invent conversions.
+    return _unit_index(registry).get(unit_key(unit), (None,None,None))
 
 def unit_key(u: str) -> str:
-    s = str(u)
-    for a, b in (("\u03bc", "u"), ("\u00b5", "u"), ("\u207b", "-"), ("\u200b", "")):
-        s = s.replace(a, b)
-    s = s.replace(" ", "").replace("\u00b7", "").replace("*", "").lower()
-    s = s.replace("degc", "c").replace("degf", "f")
-    return s
-
-
-_UNIT_INDEX = None
-
+    s = str(u).strip().replace("μ","u").replace("µ","u").replace("\u200b","")
+    s = re.sub(r"\s+", "", s).replace("⁻¹","-1").replace("−1","-1")
+    s = re.sub(r"^([munpk]?g|[munp]?mol)[·*]?([mu]?[Ll])-1$",r"\1/\2",s)
+    return re.sub(r"([mu]?)l$",r"\1L",s)
 
 def _unit_index(registry):
-    global _UNIT_INDEX
-    if _UNIT_INDEX is not None:
-        return _UNIT_INDEX
     idx = {}
     for dim, spec in (registry or {}).items():
         if not isinstance(spec, dict):
@@ -734,7 +709,6 @@ def _unit_index(registry):
             k = unit_key(key)
             if k and k not in idx:
                 idx[k] = (dim, key, factor)
-    _UNIT_INDEX = idx
     return idx
 
 

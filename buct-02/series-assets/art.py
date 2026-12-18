@@ -11,7 +11,8 @@ def run(j,out):
             assets[k]={**v,'sha256':digest(v['file'])}
         reports=[]
         for item in j['figures']:
-            im=Image.open(item['file']).convert('RGB')
+            im=Image.open(item['file']).convert('RGBA')
+            if 'size' in item and list(im.size)!=item['size']:raise ValueError('canvas size changed')
             counts={};errors=[]
             for o in item['objects']:
                 k=o['id'];counts[k]=counts.get(k,0)+1
@@ -20,7 +21,7 @@ def run(j,out):
                 patch=im.crop((x,y,w,h))
                 rgb=ImageColor.getrgb(assets[k]['color'])
                 pixels=patch.get_flattened_data() if hasattr(patch,'get_flattened_data') else patch.getdata()
-                n=sum(max(abs(a-b) for a,b in zip(c,rgb))<=j.get('tolerance',16) for c in pixels)
+                n=sum(c[3]>0 and max(abs(a-b) for a,b in zip(c,rgb))<=j.get('tolerance',16) for c in pixels)
                 if n<assets[k].get('min_pixels',1):errors.append([k,'color',n])
             if counts!=item['expected']:errors.append(['count',counts])
             reports.append(dict(file=item['file'],sha256=digest(item['file']),counts=counts,issues=errors))

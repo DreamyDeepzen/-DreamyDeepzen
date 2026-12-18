@@ -53,6 +53,13 @@ def run(plan, dest):
         ledger.append(dict(record=i,id=k,group=g,raw=r[keys[2]],unit=u,value=x,reason=reason))
     table("audit.csv",ledger,["record","id","group","raw","unit","value","reason"])
     kept=[{k:r[k] for k in ("record","id","group","value")} for r in ledger if r["reason"]=="keep"]
+    # Independent round-trip reconciliation. A row may have exactly one terminal status.
+    reread=load(d/"audit.csv")[1]
+    if [int(r["record"]) for r in reread]!=list(range(1,len(raw)+1)):raise ValueError("broken lineage")
+    by_group=defaultdict(Counter)
+    for r in reread:by_group[r["group"]][r["reason"]]+=1
+    if sum(c["keep"] for c in by_group.values())!=len(kept):raise ValueError("count mismatch")
+    save("attrition.json", {g:dict(total=sum(c.values()),retained=c["keep"],excluded=sum(c.values())-c["keep"],by_reason=dict(c)) for g,c in by_group.items()})
     table("clean.csv",kept,["record","id","group","value"])
     if not kept:raise ValueError("no eligible rows; inspect audit.csv")
     groups=defaultdict(list)
