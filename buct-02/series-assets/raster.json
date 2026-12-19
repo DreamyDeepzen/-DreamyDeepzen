@@ -1,0 +1,9 @@
+{
+  "assets":{"A":{"file":"A.png","meaning":"指定对象 A","color":"#145d77"}},
+  "style":{"font":"Noto Sans","label_px":18,"stroke_px":2,"background":"#ffffff"},
+  "figures":[
+    {"original":"source.png","edited":"model.png","output":"panel.png",
+     "protected":[[65,0,66,90]],"erase":[[0,0,60,50]],"expected":{"A":1},
+     "objects":[{"instance":"A1","id":"A","box":[10,10,50,50]}]}
+  ]
+}
