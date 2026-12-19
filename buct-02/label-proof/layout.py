@@ -3,6 +3,7 @@ import json,sys,unicodedata
 from pathlib import Path
 from functools import lru_cache
 from PIL import Image,ImageFont,ImageDraw,ImageChops
+from readability import place
 from art import difference_bounds,digest
 
 def breaks(s,terms):
@@ -43,7 +44,7 @@ def wrap(s,terms,font,width,n):
     result=solve(0,n)
     return result and result[1]
 
-def fit(o,allowed):
+def fit(o,allowed,background):
     idx=o.get('index',0)
     s=o['text']
     parts=o.get('parts',[s])
@@ -79,9 +80,11 @@ def fit(o,allowed):
                 left=x+2-a if o.get('align')=='left' else (x+r-a-c)//2
                 ImageDraw.Draw(layer).text((left,top-v),t.strip(),font=f,fill=255)
                 top+=d-v+gap
-            if layer.getbbox() and not ImageChops.subtract(layer,allowed).getbbox():
-                return layer,dict(lines=lines,font_px=px,ink_box=layer.getbbox(),coverage=coverage,box=[x,y,r,b])
-    raise ValueError(str(o['id'])+' expand or move box within the same object')
+            match=place(layer,allowed,background,(x,y,r,b),o)
+            if match:
+                ink,details=match
+                return ink,dict(details,lines=lines,font_px=px,coverage=coverage,box=[x,y,r,b])
+    raise ValueError(str(o['id'])+' check contrast, protected zones, width and height')
 
 def run(j,out):
     out=Path(out);out.mkdir(exist_ok=True,parents=True)
@@ -98,6 +101,10 @@ def run(j,out):
         if not (0<=x<r<=src.width and 0<=y<b<=src.height):raise ValueError('invalid region')
         mask.paste(value,(x,y,r,b))
     for box in j.get('protected_boxes',[]):rect(allowed,box,0)
+    if j.get('protect_mask'):
+        frozen=Image.open(j['protect_mask']).convert('L')
+        if frozen.size!=src.size:raise ValueError('mask size')
+        allowed.paste(0,(0,0,src.width,src.height),frozen.point(lambda p:255 if p else 0))
     mask=Image.new('L',src.size)
     for o in items:
         if o['text']!=j['targets'][o['id']]:raise ValueError('target '+o['id'])
@@ -106,10 +113,12 @@ def run(j,out):
     final=Image.composite(clean,src,mask)
     audit=[]
     for o in items:
-        ink,info=fit(o,allowed)
+        ink,info=fit(o,allowed,final)
         x,y,r,b=ink.getbbox()
         rect(allowed,[max(0,x-2),max(0,y-2),min(src.width,r+2),min(src.height,b+2)],0)
-        final.paste(Image.new('RGBA',src.size,o.get('ink','black')),(0,0),ink)
+        overlay=Image.new('RGBA',(r-x,b-y),info['ink'])
+        overlay.putalpha(ink.crop((x,y,r,b)))
+        final.alpha_composite(overlay,(x,y))
         mask=ImageChops.lighter(mask,ink.point(lambda p:255 if p else 0))
         seen=o.get('observed')
         audit.append(dict(info,id=o['id'],target=o['text'],erase=o['erase'],observed=seen,
@@ -117,11 +126,13 @@ def run(j,out):
     path=out/'corrected.png'
     final.save(path)
     with Image.open(path) as stored:
+        if stored.tobytes()!=final.tobytes():raise ValueError('PNG readback mismatch')
         if difference_bounds(src,Image.composite(src,stored,mask)):raise ValueError('outside drift')
         for i,row in enumerate(audit):
             boxes=[row['box']]+row['erase']
             crop=stored.crop(tuple(f(p) for f,p in zip([min,min,max,max],zip(*boxes))))
             crop.resize((crop.width*2,crop.height*2),Image.Resampling.NEAREST).save(out/f'read-{i}.png')
+    if j.get('reviewed_sha256') and j['reviewed_sha256']!=digest(path):raise ValueError('stale review')
     result=dict(language=j['language'],labels=audit,sha256=digest(path),outside_changed_pixels=0)
     (out/'audit.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8')
     return result
