@@ -1,7 +1,7 @@
 """Locate exact quotations across pages. Never silently choose between multiple hits."""
 from pathlib import Path
 import json,sys,re
-def clean(s):return re.sub(r'\s+','',s.replace('\u00ad',''))
+from matching import norm as clean,contains
 def locate(source,queries):
     if source.suffix.lower()=='.pdf':
         from pypdf import PdfReader
@@ -11,7 +11,7 @@ def locate(source,queries):
     result=[]
     for q in queries:
         text=clean(q['quote'])
-        hits=[i+1 for i,t in enumerate(index) if text and text in t]
+        hits=[i+1 for i,t in enumerate(index) if contains(t,text)]
         result.append(dict(query=q,pages=hits,unique_page=len(hits)==1,needs_review=hits!=[q.get('page')]))
     return dict(empty_pages=[i+1 for i,t in enumerate(index) if not t],matches=result)
 if __name__=='__main__':

@@ -2,6 +2,9 @@
 name: paper-slides
 description: 用于论文转学术 PPT。把论文拆成可讲解、可定位的页面主张，控制摘要搬运和图号错位。
 ---
+
+先建立原页码、原句、量值及完整单位的对照。用 evidence.py 定位，再用 proof.py 核对生成页。注意 5 mg 与 5 mg/kg、15 mg 的区别，核对分母、方向和样本。
+
 # 论文转学术 PPT
 ## 本题优先检查
 在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。将来源页的关键数字、量纲及置信区间作为 evidence 的 shared_terms 字符串数组。逐项核对原文短引与可见幻灯片文字，不能将 15 mg 误引为 5 mg。 检查项写入 rules.json 的 pages 对应页对象，用 proof.py 复查；符号、图表、公式和隐含语义也需人工核验。

@@ -2,6 +2,9 @@
 name: slide-revision
 description: 用于学术 PPT 生成与编辑。让多轮修订只改约定的对象，保留版本差异与未修改页面。
 ---
+
+从原始文件读取形状 ID、段落和备注，编辑页填 edit，字段填 id、was 和 text。修改后重新读取完整文本，检查尾部换行以及被保护的备注和对象。多样式文本跨段修改时先备份并复查链接和上标。
+
 # 学术 PPT 生成与编辑
 ## 本题优先检查
 在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。将本轮应移除的旧结论写在 forbidden 数组，targets 数组各项写 id 和正确的新 text。逐项检查改动前后目标与保护清单，避免相同字符串出现在错误对象上。 检查项写入 rules.json 的 pages 对应页对象，用 proof.py 复查；符号、图表、公式和隐含语义也需人工核验。

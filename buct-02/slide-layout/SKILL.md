@@ -2,6 +2,9 @@
 name: slide-layout
 description: 用于学术 PPT 模板与格式适配。让整册真正继承指定母版版式，保留图表比例与可编辑的标题。
 ---
+
+仅使用模板母版新建时，在 plan.json 顶层填 template_only 为 true 并提供 source。先列出母版和版式，再指定每页 master、layout、slot。保留示例页或追加内容时关闭该选项。不要在此模式中编辑旧页。含自定义放映和分节时须另查旧页引用。
+
 # 学术 PPT 模板与格式适配
 ## 本题优先检查
 在 /app/work 工作，S=/skills/weekly-skill。先读 /input/case.json 和 task.md，把实际文件、硬约束和交付路径列清。对每个有明确要求的标题、页脚或图注填 targets 数组。每项含 id、slot 和 box（左、上、宽、高，英寸）。可填 tolerance_inches，默认 0.01。先校准模板再检查漂移。 检查项写入 rules.json 的 pages 对应页对象，用 proof.py 复查；符号、图表、公式和隐含语义也需人工核验。

@@ -9,6 +9,14 @@ def inventory(p):
 def build(j,out):
     out=Path(out);out.mkdir(exist_ok=True,parents=True)
     p=Presentation(j['source']) if j.get('source') else Presentation()
+    if j.get('template_only'):
+        if not j.get('source') or not j['pages'] or any('edit' in page for page in j['pages']):
+            raise ValueError('template_only requires a source and new pages exclusively')
+        # Preserve master, layouts and themes. Never modify the source on disk.
+        ids=p.slides._sldIdLst
+        for node in list(ids):
+            p.part.drop_rel(node.rId)
+            ids.remove(node)
     changes=[];evidence=[]; touched=set()
     def state(s):return [(o.shape_id,o.name,getattr(o,'text',None),*[getattr(o,x) for x in ('left','top','width','height')]) for o in s.shapes]
     before=[state(s) for s in p.slides]
@@ -67,7 +75,9 @@ def build(j,out):
                 else:para.text=line
                 if f.get('pt'):
                     for run in para.runs:run.font.size=Pt(f['pt'])
-            for para in tf.paragraphs[i+1:]:para.clear()
+            for para in tf.paragraphs[i+1:]:
+                tf._txBody.remove(para._p)
+            if o.text!=f['text']:raise ValueError('text mismatch after edit')
         if 'notes' in page:s.notes_slide.notes_text_frame.text=page['notes']
     dest=out/'deck.pptx'
     if j.get('source') and Path(j['source']).resolve()==dest.resolve():raise ValueError('preserve original')

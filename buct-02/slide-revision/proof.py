@@ -14,13 +14,7 @@ def lineage(slide):
 def state(o):
     return [fingerprint_xml(o._element),[(r.reltype,r.target_ref if r.is_external else hashlib.sha256(r.target_part.blob).hexdigest()) for r in o.part.rels.values() if r.rId in o._element.xpath('.//@r:embed | .//@r:link | .//@r:id')]]
 def fingerprint_xml(e):return hashlib.sha256(etree.tostring(e,method='c14n')).hexdigest()
-def norm(x):return re.sub(r'\s+',' ',unicodedata.normalize('NFC',x)).strip()
-def contains(text,term):
-    q=norm(term)
-    if not q:return False
-    pattern=(r'(?<![\d.,+−-])' if q[:1].isdigit() else '')+re.escape(q)+(r'(?!\d|[.,]\d)' if q[-1:].isdigit() else '')
-    return bool(re.search(pattern,norm(text)))
-
+from matching import norm,contains
 def proof(deck,rules):
     p=Presentation(deck); issues=[]; pages=[]; secs=0
     if len(p.slides)!=rules['slide_count']:issues.append('slide_count')
@@ -71,8 +65,7 @@ def proof(deck,rules):
         for e in r.get('evidence',[]):
             q=norm(e['quote']); doc=source(e['file'])
             # A quote starting with 5 cannot silently match 15, -5 or 0.5.
-            pattern=(r'(?<![\d.,+−-])' if q[:1].isdigit() else '')+re.escape(q)+(r'(?!\d|[.,]\d)' if q[-1:].isdigit() else '')
-            hits=[j for j,x in enumerate(doc,1) if q and re.search(pattern,x)]
+            hits=[j for j,x in enumerate(doc,1) if contains(x,q)]
             matches.append(dict(quote=q,hits=hits))
             for token in e.get('shared_terms',[]):
                 if not contains(q,token) or not any(contains(t,token) for t in texts):
